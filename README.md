@@ -41,7 +41,8 @@ edits are semantic rather than positional.
   [log](reference/log-format.md) ·
   [SPICE dialect](reference/spice-dialect.md) ·
   [authoring a new .asc](reference/authoring-asc.md) ·
-  [CLI](reference/cli-automation.md)
+  [CLI](reference/cli-automation.md) ·
+  [simulating without LTspice (ngspice)](reference/ngspice-fallback.md)
 - Test harnesses:
   [mutation_gate.py](scripts/mutation_gate.py) ·
   [roundtrip_harness.py](scripts/roundtrip_harness.py) ·
@@ -49,6 +50,7 @@ edits are semantic rather than positional.
   [raw_selftest.py](scripts/raw_selftest.py) ·
   [log_selftest.py](scripts/log_selftest.py) ·
   [netlist_selftest.py](scripts/netlist_selftest.py) ·
+  [ngspice_selftest.py](scripts/ngspice_selftest.py) ·
   [validate_raw_log.py](scripts/validate_raw_log.py)
 
 ## Install
@@ -136,8 +138,14 @@ python scripts/raw_selftest.py      # 154 checks
 python scripts/log_selftest.py      #  42 checks
 python scripts/netlist_selftest.py  #  13 checks
 python scripts/build_selftest.py    #  23 checks — builds a schematic from scratch
+python scripts/ngspice_selftest.py  #  19 checks — .asc → ngspice deck; simulates the Wien example if ngspice is installed
 python scripts/mutation_gate.py examples/skill_samples
 ```
+
+No LTspice binary? [scripts/asc_to_ngspice.py](scripts/asc_to_ngspice.py) turns an
+`.asc` into an ngspice deck (subckt renames, generic models for LTspice built-in
+parts, `.tran` fixes) and can run it. That checks how the circuit behaves but not the
+`.asc` wiring. See [reference/ngspice-fallback.md](reference/ngspice-fallback.md).
 
 `build_selftest.py` is the ground truth for creating files from nothing: it emits a
 byte-clean header, appends symbols/wires/flags with the builder commands, and then

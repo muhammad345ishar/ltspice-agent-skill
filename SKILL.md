@@ -24,6 +24,10 @@ Routing tree:
 - Connectivity honesty: a schematic built from scratch is not proven wired until you verify — pass `--symbol-dir <LTspice lib/sym>` to `netlist --force-fallback`, or open it in LTspice. Report it as built and structurally checked but not simulated unless you actually verified the nodes.
 - **A checker that shares the builder's assumptions proves nothing.** A connectivity check only counts if its pin data comes from somewhere other than the code that placed the parts: real `.asy` files, LTspice itself, or a screenshot. A wire-tracer that reuses the builder's pin offsets or rotation math will report "nothing floating" on a file where every part floats.
 - **When LTspice isn't available, ask the user for a screenshot** of the schematic opened in LTspice before calling it wired. Open squares on pins mean floating pins. Don't describe the circuit as connected until that screenshot (or an LTspice netlist) confirms it.
+- **When LTspice isn't available, you can still simulate:** see route 8. ngspice results prove the circuit's *behaviour*, not the `.asc`'s *wiring*, so still ask for the screenshot.
+- **Vendor parts not in stock LTspice** (LF353, TL072, …): save the `.SUBCKT` as a `.lib` next to the `.asc`, place `Opamps\opamp2` with `--value <subckt name>`, and add `.include <file>.lib`. Ship the `.lib` with the `.asc`. Details: [reference/ngspice-fallback.md](reference/ngspice-fallback.md).
+- **Oscillators need a kick** or they sit at 0 V forever: `.ic V(<loop node>)=10m` plus `uic` on the `.tran`.
+- **Tunable values:** put `{Rf}` on the part and `.param Rf=16.5k` in a directive, so sweeping means editing one line.
 - Layout rules (readable schematics, not just valid ones):
   - Space parallel branches at least 320 units apart; a resistor plus its two labels needs about 150 units.
   - Keep part values short: move expressions like `{if(b3,Ron,Roff)}` into `.param S3=…` and put `{S3}` on the part.
@@ -61,6 +65,12 @@ Routing tree:
 - These are plain text with the same encoding traps as `.asc`. Decode with `read_ltspice_text()` from [scripts/ltspice_common.py](scripts/ltspice_common.py), then read directly. There is no dedicated parser and none is needed.
 - A `.net` is the authoritative connectivity when present; prefer it over any geometric netlist inferred from a schematic.
 - `.plt` holds plot pane/trace settings only. It contains no circuit or simulation data, so do not infer results from it.
+
+8) No LTspice binary, but the user wants simulated numbers
+- Primary script: [scripts/asc_to_ngspice.py](scripts/asc_to_ngspice.py): `.asc` → ngspice deck (`U`→`X` subckt rename, generic `.model`s for LTspice built-in parts like 1N4148/2N3904, `.tran` fixes, LTspice-only `.meas`/`.four`/`.step` commented out), with optional `--wrdata` and `--run`.
+- Read [reference/ngspice-fallback.md](reference/ngspice-fallback.md) first: installing ngspice in a sandbox (`apt` usually lacks it; micromamba + conda-forge works), what the run does and doesn't prove, and measuring from waveforms.
+- Measure THD and frequency in numpy over many steady-state cycles. Single-period `fourier`/`.four` at a guessed frequency inflates THD when the real frequency is off by even 1 %.
+- Report results as "simulated in ngspice (generic models)", never as an LTspice run, and keep the wiring caveat from route 2.
 
 Default schematic summary output:
 - Focus on topology and function: power rails, signal path, stages, major component values, and what directives (`.tran`, `.ac`, `.step`, `.meas`) do.
