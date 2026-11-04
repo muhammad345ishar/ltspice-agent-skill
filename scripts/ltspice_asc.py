@@ -36,25 +36,26 @@ KNOWN_KEYS = {"SYMBOL", "SYMATTR", "WIRE", "FLAG", "TEXT"}
 # Rotation/mirror codes LTspice accepts on a SYMBOL line. R = rotate clockwise,
 # M = mirror-then-rotate. See reference/authoring-asc.md for the transform.
 VALID_ROTATIONS = {"R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270"}
-# Approximate pin offsets for stock LTspice primitives, used only when the real
-# lib/sym tree is unavailable.
+# Fallback pin offsets for stock symbols, used only when no real lib/sym tree
+# is available. Each list is in SpiceOrder; offsets are at R0.
 #
-# UNVERIFIED: these have NOT been checked against the shipped LTspice symbol
-# library. Real res/cap/voltage symbols are drawn vertically with the origin at
-# the top-left and pins at offsets like (16, 16) and (16, 80), so these centred
-# horizontal offsets are unlikely to be right. Any instance resolved through this
-# table therefore gets a warning attached, because a wrong pin coordinate yields
-# a wrong-but-plausible net assignment -- the worst kind of failure.
-#
-# Fix by pointing --symbol-dir at the LTspice lib/sym tree, or by using
-# LTspice -netlist for authoritative connectivity.
+# CONFIRMED: every entry was read from the LTspice 17.2.4 (macOS) lib/sym .asy
+# files, and also matches real third-party .asc files and screenshots of opened
+# schematics (res/cap/voltage/opamp2 from the DAC and Class AB lab builds;
+# npn/pnp/sw from screenshots). Other LTspice versions or edited libraries can
+# differ, so instances resolved here still get a warning -- pass --symbol-dir
+# at the real lib/sym tree, or use LTspice -netlist, for authoritative pins.
 PRIMITIVE_PIN_OFFSETS = {
-    "res": [(-16, 0), (16, 0)],
-    "cap": [(-16, 0), (16, 0)],
-    "ind": [(-16, 0), (16, 0)],
-    "voltage": [(-16, 0), (16, 0)],
-    "current": [(-16, 0), (16, 0)],
-    "diode": [(-16, 0), (16, 0)],
+    "res": [(16, 16), (16, 96)],
+    "ind": [(16, 16), (16, 96)],
+    "cap": [(16, 0), (16, 64)],
+    "diode": [(16, 0), (16, 64)],  # A, K
+    "voltage": [(0, 16), (0, 96)],  # +, -
+    "current": [(0, 0), (0, 80)],
+    "npn": [(64, 0), (0, 48), (64, 96)],  # C, B, E
+    "pnp": [(64, 0), (0, 48), (64, 96)],  # C, B, E
+    "sw": [(0, 16), (0, 96), (-48, 80), (-48, 32)],  # A, B, NC+, NC-
+    "opamp2": [(-32, 80), (-32, 48), (0, 32), (0, 96), (32, 64)],  # In+, In-, V+, V-, OUT
 }
 
 
@@ -426,12 +427,15 @@ def _rotate(x: int, y: int, deg: int) -> Tuple[int, int]:
     d = deg % 360
     if d == 0:
         return x, y
+    # LTspice is y-down and rotates clockwise on screen. Checked against a real
+    # LTspice-drawn file (see netlist_selftest "realfile/*"): R90 sends a pin
+    # to the right of the origin straight down.
     if d == 90:
-        return y, -x
+        return -y, x
     if d == 180:
         return -x, -y
     if d == 270:
-        return -y, x
+        return y, -x
     raise ValueError(f"Unsupported rotation {deg}")
 
 
@@ -466,7 +470,7 @@ def _resolve_symbol_pins(
     """Return (pins, unresolved, approximate).
 
     ``approximate`` names instances whose pin coordinates came from the
-    unverified primitive table rather than a real .asy, so the caller can warn.
+    built-in primitive table rather than a real .asy, so the caller can warn.
     """
     unresolved: List[str] = []
     approximate: List[str] = []
@@ -495,7 +499,8 @@ def _resolve_symbol_pins(
         inst = symbol.symattrs.get("InstName", symbol.symbol_name)
         approximate.append(
             f"{inst} ('{symbol.symbol_name}'): pin coordinates came from the "
-            "unverified primitive table, not a real .asy -- its connectivity is a guess"
+            "built-in primitive table (checked against LTspice 17.2.4 lib/sym), "
+            "not this machine's .asy -- verify with --symbol-dir if your library differs"
         )
         return (
             [(idx + 1, x, y) for idx, (x, y) in enumerate(offsets)],

@@ -182,11 +182,11 @@ synthetic ones, and for treating "our tests pass" as weaker evidence than
    ```bash
    python scripts/validate_raw_log.py path/to/circuit.raw path/to/circuit.log
    ```
-2. **Pin offsets for stock parts are guesses.** `PRIMITIVE_PIN_OFFSETS` in
-   `scripts/ltspice_asc.py` has not been checked against the shipped LTspice
-   symbol library, and is probably wrong — real `res`/`cap`/`voltage` symbols are
-   drawn vertically rather than centred horizontally. Any instance resolved that
-   way is reported in `warnings`, and a netlist in which nothing connects to
+2. **Built-in pin offsets for stock parts are a fallback.** `PRIMITIVE_PIN_OFFSETS`
+   in `scripts/ltspice_asc.py` (`res`, `ind`, `cap`, `diode`, `voltage`, `current`,
+   `npn`, `pnp`, `sw`, `opamp2`) was checked against the LTspice 17.2.4 `lib/sym`
+   files, but another version or an edited library can differ. Any instance
+   resolved that way is reported in `warnings`, and a netlist in which nothing connects to
    anything raises a `GEOMETRY FAILURE` warning rather than being presented as
    the circuit. For trustworthy connectivity, either pass
    `--symbol-dir <path to LTspice lib/sym>` or let LTspice generate the netlist.

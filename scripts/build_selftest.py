@@ -63,12 +63,12 @@ def run() -> None:
     ladder_path = os.path.join(scratch, "ladder.asc")
     doc = ltspice_asc.new_document(ladder_path)
     for x, y, label in [(116, 100, "in"), (116, 196, "mid"), (116, 292, "0"),
-                        (396, 180, "out")]:
+                        (300, 196, "out")]:
         doc.add_flag(x, y, label)
-    doc.add_wire(300, 180, 116, 196)
+    doc.add_wire(204, 196, 116, 196)
     doc.add_symbol("my_resistor", 100, 100, inst_name="R1", value="1k")
     doc.add_symbol("my_resistor", 100, 196, inst_name="R2", value="2k")
-    doc.add_symbol("my_resistor", 300, 196, rotation="R90", inst_name="R3", value="3k")
+    doc.add_symbol("my_resistor", 300, 180, rotation="R90", inst_name="R3", value="3k")
     doc.assert_semantic_counts()
     check("ladder/symbols", len(doc.symbols) == 3, str(len(doc.symbols)))
     check("ladder/wires", len(doc.wires) == 1, str(len(doc.wires)))
@@ -79,7 +79,7 @@ def run() -> None:
     result = ltspice_asc.build_netlist(
         ladder_path, force_fallback=True, symbol_dirs=[SAMPLES]
     )
-    expected = "R1 in mid 1k\nR2 mid 0 2k\nR3 mid out 3k"
+    expected = "R1 in mid 1k\nR2 mid 0 2k\nR3 out mid 3k"
     check("ladder/netlist", result["netlist"] == expected, repr(result["netlist"]))
     check("ladder/no_warnings", result["warnings"] == [], str(result["warnings"]))
 

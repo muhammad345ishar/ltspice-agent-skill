@@ -68,17 +68,20 @@ offset **after applying the instance transform**. As implemented in
 | Code | Transform applied to local `(dx, dy)` |
 |---|---|
 | `R0` | `(dx, dy)` |
-| `R90` | `(dy, −dx)` |
+| `R90` | `(−dy, dx)` |
 | `R180` | `(−dx, −dy)` |
-| `R270` | `(−dy, dx)` |
+| `R270` | `(dy, −dx)` |
 | `M0` | mirror `dx → −dx`, then `R0` |
 | `M90` | mirror `dx → −dx`, then `R90` |
 | `M180` | mirror `dx → −dx`, then `R180` |
 | `M270` | mirror `dx → −dx`, then `R270` |
 
-So a mirror code is "flip in x, then rotate". Note the y-axis points **down** in
-LTspice, which is why `R90` maps to `(dy, −dx)` rather than the textbook
-`(−dy, dx)`; using the textbook form silently reflects every rotated part.
+So a mirror code is "flip in x, then rotate". The y-axis points **down** in
+LTspice and `R90` turns the part clockwise on screen: a pin at `(16,0)` (right of
+the origin) moves to `(0,16)` (straight down). With the example above, `res`
+pins `(16,16)`/`(16,96)` land at `(224,112)` and `(144,112)`. Getting the R90/R270
+cases backwards leaves every rotated part connected to nothing, while a checker
+that uses the same backwards math still reports it wired.
 
 Two symbol pins land on the same net when their absolute coordinates coincide, or
 when a `WIRE` endpoint touches both. Wires only connect at endpoints — a wire

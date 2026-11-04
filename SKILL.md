@@ -15,13 +15,23 @@ Routing tree:
 - Value/prefix rules before quoting or writing numbers: [reference/spice-dialect.md](reference/spice-dialect.md)
 - For edits, use semantic operations (`set-value`, directive add/remove), not line-number editing.
 - For netlisting, prefer LTspice `-netlist`; if unavailable or timed out, use geometric fallback and report unresolved pins/connections explicitly.
-- The fallback's pin offsets for stock parts (`res`, `cap`, `voltage`, …) are **unverified guesses**. Pass `--symbol-dir <LTspice lib/sym>` to resolve them properly. Always read the `warnings` list before quoting connectivity: a `GEOMETRY FAILURE` warning means every pin landed on its own node and the netlist describes a disconnected circuit — report that, do not describe it as the circuit.
+- The fallback's built-in pin offsets for stock parts (`res`, `cap`, `voltage`, `npn`, `pnp`, `sw`, `opamp2`, …) were checked against the LTspice 17.2.4 `lib/sym`, but your library may differ. Pass `--symbol-dir <LTspice lib/sym>` to resolve them from the real files. Always read the `warnings` list before quoting connectivity: a `GEOMETRY FAILURE` warning means every pin landed on its own node and the netlist describes a disconnected circuit — report that, do not describe it as the circuit.
 
 2) User wants to create a new schematic (`.asc`) from scratch
 - Primary script: [scripts/ltspice_asc.py](scripts/ltspice_asc.py) builder commands — `new`, `add-symbol`, `add-wire`, `add-flag`, `add-directive`. Each appends one valid record and re-parses, so you never hand-place raw coordinate text.
 - Read [reference/authoring-asc.md](reference/authoring-asc.md) first: the record grammar, the 16-unit grid, the y-down coordinate/rotation system, and how a component pin only connects when a wire endpoint or flag lands exactly on its absolute pin coordinate.
 - Value/prefix rules before writing numbers: [reference/spice-dialect.md](reference/spice-dialect.md).
-- Connectivity honesty: stock-part pin offsets are unverified guesses (see branch 1). A schematic built from scratch is not proven wired until you verify — pass `--symbol-dir <LTspice lib/sym>` to `netlist --force-fallback`, or open it in LTspice. Report it as built and structurally checked but not simulated unless you actually verified the nodes.
+- Connectivity honesty: a schematic built from scratch is not proven wired until you verify — pass `--symbol-dir <LTspice lib/sym>` to `netlist --force-fallback`, or open it in LTspice. Report it as built and structurally checked but not simulated unless you actually verified the nodes.
+- **A checker that shares the builder's assumptions proves nothing.** A connectivity check only counts if its pin data comes from somewhere other than the code that placed the parts: real `.asy` files, LTspice itself, or a screenshot. A wire-tracer that reuses the builder's pin offsets or rotation math will report "nothing floating" on a file where every part floats.
+- **When LTspice isn't available, ask the user for a screenshot** of the schematic opened in LTspice before calling it wired. Open squares on pins mean floating pins. Don't describe the circuit as connected until that screenshot (or an LTspice netlist) confirms it.
+- Layout rules (readable schematics, not just valid ones):
+  - Space parallel branches at least 320 units apart; a resistor plus its two labels needs about 150 units.
+  - Keep part values short: move expressions like `{if(b3,Ron,Roff)}` into `.param S3=…` and put `{S3}` on the part.
+  - Run ground legs vertically. Sideways ground symbols collide with labels.
+  - Put an op-amp's feedback resistor well above the op-amp so it clears the VCC/VEE flags.
+  - Split directive blocks into separate `TEXT` records, about 24 units per line, and never let two blocks share a column.
+  - Put the title and notes at the top as `;` comments.
+  - Write `.asc` files with CRLF line endings.
 
 3) User has a symbol (`.asy`)
 - Primary script: [scripts/ltspice_asy.py](scripts/ltspice_asy.py)

@@ -64,15 +64,21 @@ or a flag sits exactly on the pin's absolute coordinate**:
 pin_abs = (symbol_x, symbol_y) + transform(pin_offset, rotation)
 ```
 
-The rotation transform is y-down (see `_transform_offset` / `_rotate` in the script):
+The rotation transform is y-down and clockwise on screen (see `_transform_offset` /
+`_rotate` in the script):
 
 | rot | (dx, dy) → |
 |---|---|
 | R0 | (dx, dy) |
-| R90 | (dy, −dx) |
+| R90 | (−dy, dx) |
 | R180 | (−dx, −dy) |
-| R270 | (−dy, dx) |
+| R270 | (dy, −dx) |
 | M0 | mirror x (−dx, dy), then rotate |
+
+Sanity check: under R90 a pin to the right of the origin, `(16,0)`, moves straight
+**down** to `(0,16)`. A stock `res` at `R90` therefore has its pins at `(x−16, y+16)`
+and `(x−96, y+16)`, a horizontal resistor running left from the origin. This was
+checked against a schematic drawn in LTspice itself, not just this script.
 
 So you must know each symbol's pin offsets. Read them from the symbol's `.asy`:
 
@@ -83,14 +89,30 @@ python scripts/ltspice_asy.py summary /path/to/lib/sym/res.asy   # x, y, SpiceOr
 Example — the shipped [my_resistor.asy](../examples/skill_samples/my_resistor.asy) has
 pins at offsets `(16,0)` and `(16,96)`: placed at `SYMBOL my_resistor 100 100 R0` its
 pins are at `(116,100)` and `(116,196)`; rotated `R90` at `(300,196)` they are at
-`(300,180)` and `(396,180)`.
+`(300,212)` and `(204,212)`.
 
-## Pin geometry for stock parts is NOT verified here
+## Pin geometry for stock parts
 
-`PRIMITIVE_PIN_OFFSETS` in the script is an **unverified guess** — real `res`/`cap`/
-`voltage` symbols are drawn vertically, not as the centred horizontal pair the table
-assumes. Do not trust auto-derived connectivity for stock parts on its own. To build
-stock circuits whose wiring is real:
+`PRIMITIVE_PIN_OFFSETS` in the script is the fallback used when no `lib/sym` is
+available. Offsets are at R0, listed in SpiceOrder:
+
+| Symbol | Pins | Confirmed by |
+|---|---|---|
+| `res`, `ind` | A (16,16), B (16,96) | LTspice 17.2.4 `.asy`; DAC build |
+| `cap` | A (16,0), B (16,64) | LTspice 17.2.4 `.asy`; Class AB build |
+| `diode` | A (16,0), K (16,64) | LTspice 17.2.4 `.asy` |
+| `voltage` | + (0,16), − (0,96) | LTspice 17.2.4 `.asy` |
+| `current` | (0,0), (0,80) | LTspice 17.2.4 `.asy` |
+| `npn`, `pnp` | C (64,0), B (0,48), E (64,96) | LTspice 17.2.4 `.asy`; screenshot of opened schematic |
+| `sw` | A (0,16), B (0,96), NC+ (−48,80), NC− (−48,32) | LTspice 17.2.4 `.asy`; screenshot |
+| `Opamps\opamp2` | In+ (−32,80), In− (−32,48), V+ (0,32), V− (0,96), OUT (32,64) | LTspice 17.2.4 `.asy`; DAC build |
+
+A `pnp` at **M180** (emitter on top, arrow pointing in) is a tested orientation: its
+pins land at C (x+64, y), B (x, y−48), E (x+64, y−96).
+
+Instances resolved through this table still get a warning, because another LTspice
+version or an edited library can differ. To build stock circuits whose wiring is
+known to be real:
 
 1. Pass `--symbol-dir <LTspice lib/sym>` so pins come from the actual `.asy`, **or**
 2. open the finished file in LTspice to confirm the nodes, **or**
@@ -124,12 +146,12 @@ proves.
 python scripts/ltspice_asc.py new ladder.asc
 python scripts/ltspice_asc.py add-symbol ladder.asc my_resistor 100 100 --inst R1 --value 1k
 python scripts/ltspice_asc.py add-symbol ladder.asc my_resistor 100 196 --inst R2 --value 2k
-python scripts/ltspice_asc.py add-symbol ladder.asc my_resistor 300 196 --rotation R90 --inst R3 --value 3k
-python scripts/ltspice_asc.py add-wire  ladder.asc 300 180 116 196
+python scripts/ltspice_asc.py add-symbol ladder.asc my_resistor 300 180 --rotation R90 --inst R3 --value 3k
+python scripts/ltspice_asc.py add-wire  ladder.asc 204 196 116 196
 python scripts/ltspice_asc.py add-flag  ladder.asc 116 100 in
 python scripts/ltspice_asc.py add-flag  ladder.asc 116 196 mid
 python scripts/ltspice_asc.py add-flag  ladder.asc 116 292 0
-python scripts/ltspice_asc.py add-flag  ladder.asc 396 180 out
+python scripts/ltspice_asc.py add-flag  ladder.asc 300 196 out
 ```
 
 Then confirm the wiring resolved the way you intended — point `netlist` at the folder
@@ -145,13 +167,13 @@ when every pin found its node:
 
 ```json
 { "mode": "geometric-fallback",
-  "netlist": "R1 in mid 1k\nR2 mid 0 2k\nR3 mid out 3k",
+  "netlist": "R1 in mid 1k\nR2 mid 0 2k\nR3 out mid 3k",
   "unresolved": [], "warnings": [] }
 ```
 
-Build with stock `res`/`cap`/`voltage` instead and that same call cannot be trusted from
-`PRIMITIVE_PIN_OFFSETS` alone — point `--symbol-dir` at a real LTspice `lib/sym`, or open
-the file in LTspice, before you believe the nodes.
+Build with stock `res`/`cap`/`voltage` instead and that same call leans on
+`PRIMITIVE_PIN_OFFSETS` — point `--symbol-dir` at a real LTspice `lib/sym`, or open the
+file in LTspice, before you believe the nodes.
 
 ## After building — checklist
 

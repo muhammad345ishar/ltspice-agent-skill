@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import sys
+import shutil
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,14 +42,14 @@ def run() -> None:
     # 1. Known-good ladder. my_resistor.asy pins are (16,0) and (16,96), so:
     #      R1 at (100,100) R0  -> (116,100) and (116,196)
     #      R2 at (100,196) R0  -> (116,196) and (116,292)   [shares mid with R1]
-    #      R3 at (300,196) R90 -> (300,180) and (396,180)   [wire joins to mid]
+    #      R3 at (300,180) R90 -> (300,196) and (204,196)   [wire joins to mid]
     #    FLAGs name in/mid/0/out, so the netlist is fully determined.
     result = ltspice_asc.build_netlist(
         os.path.join(SAMPLES, "connected_ladder.asc"),
         force_fallback=True,
         symbol_dirs=[SAMPLES],
     )
-    expected = "R1 in mid 1k\nR2 mid 0 2k\nR3 mid out 3k"
+    expected = "R1 in mid 1k\nR2 mid 0 2k\nR3 out mid 3k"
     check("ladder/netlist", result["netlist"] == expected, repr(result["netlist"]))
     check("ladder/unresolved", result["unresolved"] == [], str(result["unresolved"]))
     check("ladder/warnings", result["warnings"] == [], str(result["warnings"]))
@@ -58,10 +59,11 @@ def run() -> None:
     check("ladder/ground_named_0", " 0 " in netlist, netlist)
     # A shared coordinate must collapse to one net, not two.
     check("ladder/mid_shared", netlist.count("mid") == 3, netlist)
-    # The R90 instance must land on the wire endpoint; if the rotation transform
-    # were the textbook (-dy, dx) instead of LTspice's y-down (dy, -dx), R3
-    # would be isolated and get an Nxxxx net instead of "mid".
-    check("ladder/rotation", "R3 mid out" in netlist, netlist)
+    # The R90 instance must land on the wire endpoint. With the R90/R270 cases
+    # swapped, R3 is isolated and gets Nxxxx nets instead of "out"/"mid".
+    # (This fixture alone can't catch a wrong transform it was built with;
+    # the realfile/* checks below use coordinates LTspice itself drew.)
+    check("ladder/rotation", "R3 out mid" in netlist, netlist)
     check("ladder/no_auto_nets", "N000" not in netlist, netlist)
 
     # 2. Stock primitives with no lib/sym must be flagged, not silently trusted.
@@ -72,7 +74,7 @@ def run() -> None:
     check("stock/geometry_failure_flagged", "GEOMETRY FAILURE" in warnings, warnings)
     check(
         "stock/approximate_flagged",
-        "unverified primitive table" in warnings,
+        "built-in primitive table" in warnings,
         warnings,
     )
     check(
@@ -80,6 +82,42 @@ def run() -> None:
         all(f"{inst} (" in warnings for inst in ("R1", "C1", "V1")),
         warnings,
     )
+
+    # 2b. Rotation checked against data the builder did not produce.
+    #     These coordinates come from a schematic drawn by hand in LTspice
+    #     17.2.4 (lib/sub/Contrib/Toshiba/BJT/Draft1.asc): "SYMBOL res 432 -48
+    #     R90" with wires ending at (416,-32) and (336,-32). LTspice drew those
+    #     wires to the pins, so the transform must put the res pins there.
+    #     Nothing here comes from the code under test except the transform.
+    scratch_rot = tempfile.mkdtemp(prefix="ltspice_rot_selftest_")
+    realfile = os.path.join(scratch_rot, "real_r90.asc")
+    with open(realfile, "w", encoding="ascii", newline="\r\n") as handle:
+        handle.write(
+            "Version 4\nSHEET 1 880 680\n"
+            "WIRE 336 -32 272 -32\nWIRE 464 -32 416 -32\n"
+            "FLAG 272 -32 a\nFLAG 464 -32 b\n"
+            "SYMBOL res 432 -48 R90\nSYMATTR InstName R1\nSYMATTR Value 1k\n"
+        )
+    result = ltspice_asc.build_netlist(realfile, force_fallback=True)
+    check("realfile/r90_res", result["netlist"] == "R1 b a 1k", repr(result["netlist"]))
+    check(
+        "realfile/r90_nothing_floating",
+        # (GEOMETRY FAILURE always fires on a one-part file, so it is not checked.)
+        not any("connected to nothing" in w for w in result["warnings"]),
+        str(result["warnings"]),
+    )
+    shutil.rmtree(scratch_rot, ignore_errors=True)
+
+    # 2c. Literal transform values (R90 sends right-of-origin straight down).
+    tf = ltspice_asc._transform_offset
+    check("rot/R90", tf(16, 0, "R90") == (0, 16), str(tf(16, 0, "R90")))
+    check("rot/R270", tf(16, 0, "R270") == (0, -16), str(tf(16, 0, "R270")))
+    check("rot/R180", tf(16, 0, "R180") == (-16, 0), str(tf(16, 0, "R180")))
+    # pnp at M180 (confirmed from a screenshot of an opened schematic):
+    # emitter on top, collector below it, base to the left.
+    c, b, e = (tf(x, y, "M180") for x, y in [(64, 0), (0, 48), (64, 96)])
+    check("rot/pnp_M180", (c, b, e) == ((64, 0), (0, -48), (64, -96)), str((c, b, e)))
+    check("rot/pnp_M180_emitter_on_top", e[1] < c[1], str((c, e)))
 
     # 3. An unknown symbol must be reported as unresolved.
     #    Written to a temp dir, not the samples dir, so a failed run cannot
