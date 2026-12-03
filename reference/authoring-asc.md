@@ -17,6 +17,7 @@ python scripts/ltspice_asc.py add-symbol circuit.asc res 160 96 --inst R1 --valu
 python scripts/ltspice_asc.py add-wire   circuit.asc 144 112 64 112
 python scripts/ltspice_asc.py add-flag   circuit.asc 64 160 0     # label 0 = ground
 python scripts/ltspice_asc.py add-directive circuit.asc ".tran 10m"
+python scripts/ltspice_asc.py add-comment circuit.asc "RC low-pass filter" --x 16 --y 32 --size 3
 ```
 
 `new` writes LTspice-style bytes (CRLF, ASCII). It refuses to overwrite an existing
@@ -53,7 +54,13 @@ SHEET 1 880 680
 | Name/value | `SYMATTR InstName R1` / `SYMATTR Value 10k` | The **first letter of InstName must match the device** (R/C/L/V/I/D/Q/M/…) or the netlist is wrong. |
 | Wire | `WIRE <x1> <y1> <x2> <y2>` | Endpoints join anything sharing that exact coordinate. |
 | Net label | `FLAG <x> <y> <label>` | `label` `0` is ground. Same label anywhere = same net. |
-| Directive | `TEXT <x> <y> Left <size> !<directive>` | `!` = SPICE directive, `;` = comment. Use `add-directive`. |
+| Directive | `TEXT <x> <y> Left <size> !<directive>` | Use `add-directive` for SPICE instructions such as `.tran`. |
+| Comment | `TEXT <x> <y> Left <size> ;<comment>` | Use `add-comment` for text displayed on the schematic. |
+
+Pass the text to either command without the record marker. Use `--x` and `--y`
+for the text anchor and `--size` for the LTspice size code, which defaults to
+`2`. With `--output`, the script saves the edited schematic to a separate file.
+
 ## Connectivity: pins must land on wire endpoints
 
 Two things share a node when their coordinates coincide (unioned across wires) or when

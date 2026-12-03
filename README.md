@@ -55,12 +55,16 @@ edits are semantic rather than positional.
 
 ## Install
 
-**Step-by-step, per-platform instructions live in [INSTALL.md](INSTALL.md)** —
-Claude (desktop/web/Code), ChatGPT / OpenAI, Google Gemini, agentic coding tools
-(Copilot, Cursor, Windsurf, Codex), and a universal fallback for any AI that can run
-Python and read files.
+Install `ltspice` in your current project with the Skills CLI:
 
-The short version — clone into wherever your agent looks for skills:
+```bash
+npx skills add muhammad345ishar/ltspice-agent-skill --skill ltspice
+```
+
+Add `--global` to make it available across projects, or `--agent codex` to target
+Codex specifically.
+
+For a manual install, clone into the directory where your agent looks for skills:
 
 ```bash
 git clone https://github.com/muhammad345ishar/ltspice-agent-skill.git ltspice
@@ -69,6 +73,8 @@ git clone https://github.com/muhammad345ishar/ltspice-agent-skill.git ltspice
 For Claude Code / Claude Desktop, that means a `skills/` directory; the agent
 reads `SKILL.md` and pulls in `reference/` files only when it needs them. The
 scripts also work standalone from the command line.
+
+See [INSTALL.md](INSTALL.md) for supported agents and platform-specific setup.
 
 ## Quick start
 
@@ -79,6 +85,7 @@ python scripts/ltspice_asc.py summary path/to/circuit.asc
 # edit it — one line changes, encoding preserved
 python scripts/ltspice_asc.py set-value path/to/circuit.asc R1 10k --output out.asc
 python scripts/ltspice_asc.py add-directive path/to/circuit.asc ".tran 10m" --output out.asc
+python scripts/ltspice_asc.py add-comment path/to/circuit.asc "RC low-pass filter" --x 16 --y 32 --output out.asc
 
 # build a new one from scratch — each command appends one valid record
 python scripts/ltspice_asc.py new circuit.asc
@@ -137,7 +144,7 @@ corpus — they run straight from a fresh clone:
 python scripts/raw_selftest.py      # 154 checks
 python scripts/log_selftest.py      #  42 checks
 python scripts/netlist_selftest.py  #  13 checks
-python scripts/build_selftest.py    #  23 checks — builds a schematic from scratch
+python scripts/build_selftest.py    #  26 checks — builds a schematic from scratch
 python scripts/ngspice_selftest.py  #  19 checks — .asc → ngspice deck; simulates the Wien example if ngspice is installed
 python scripts/mutation_gate.py examples/skill_samples
 ```

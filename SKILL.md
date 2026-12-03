@@ -13,12 +13,12 @@ Routing tree:
 - Primary script: [scripts/ltspice_asc.py](scripts/ltspice_asc.py)
 - Format details: [reference/asc-format.md](reference/asc-format.md)
 - Value/prefix rules before quoting or writing numbers: [reference/spice-dialect.md](reference/spice-dialect.md)
-- For edits, use semantic operations (`set-value`, directive add/remove), not line-number editing.
+- For edits, use `set-value`, `add-directive`, `remove-directive`, or `add-comment`. Set `--x`, `--y`, and `--size` to position and size new text.
 - For netlisting, prefer LTspice `-netlist`; if unavailable or timed out, use geometric fallback and report unresolved pins/connections explicitly.
 - The fallback's built-in pin offsets for stock parts (`res`, `cap`, `voltage`, `npn`, `pnp`, `sw`, `opamp2`, …) were checked against the LTspice 17.2.4 `lib/sym`, but your library may differ. Pass `--symbol-dir <LTspice lib/sym>` to resolve them from the real files. Always read the `warnings` list before quoting connectivity: a `GEOMETRY FAILURE` warning means every pin landed on its own node and the netlist describes a disconnected circuit — report that, do not describe it as the circuit.
 
 2) User wants to create a new schematic (`.asc`) from scratch
-- Primary script: [scripts/ltspice_asc.py](scripts/ltspice_asc.py) builder commands — `new`, `add-symbol`, `add-wire`, `add-flag`, `add-directive`. Each appends one valid record and re-parses, so you never hand-place raw coordinate text.
+- Primary script: [scripts/ltspice_asc.py](scripts/ltspice_asc.py) builder commands — `new`, `add-symbol`, `add-wire`, `add-flag`, `add-directive`, `add-comment`. Each append re-parses the schematic.
 - Read [reference/authoring-asc.md](reference/authoring-asc.md) first: the record grammar, the 16-unit grid, the y-down coordinate/rotation system, and how a component pin only connects when a wire endpoint or flag lands exactly on its absolute pin coordinate.
 - Value/prefix rules before writing numbers: [reference/spice-dialect.md](reference/spice-dialect.md).
 - Connectivity honesty: a schematic built from scratch is not proven wired until you verify — pass `--symbol-dir <LTspice lib/sym>` to `netlist --force-fallback`, or open it in LTspice. Report it as built and structurally checked but not simulated unless you actually verified the nodes.
@@ -87,5 +87,5 @@ Write-safety rule:
 - Apply targeted semantic edits only.
 - Preserve untouched bytes (encoding/BOM/newline style and unchanged lines).
 - Never regenerate an entire schematic when changing one component value or one directive.
-- When creating a new schematic, build it with the `new`/`add-symbol`/`add-wire`/`add-flag`/`add-directive` commands rather than hand-writing coordinate records; each append re-parses, so structure, encoding and record counts stay correct. See [reference/authoring-asc.md](reference/authoring-asc.md).
+- When creating a new schematic, use the builder commands in [reference/authoring-asc.md](reference/authoring-asc.md) to preserve structure, encoding and record counts.
 - After any edit, confirm the change read back. See [scripts/mutation_gate.py](scripts/mutation_gate.py) for the property an edit must satisfy: exactly one changed line, correct readback, encoding/BOM/newline intact.

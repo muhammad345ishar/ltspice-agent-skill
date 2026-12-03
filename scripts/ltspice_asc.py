@@ -202,9 +202,14 @@ class AscDocument:
         return value_line_index
 
     def add_directive(self, directive: str, x: int = 0, y: int = 0, size: int = 2) -> int:
-        escaped = directive.replace("\n", "\\n")
-        line = f"TEXT {x} {y} Left {size} !{escaped}"
-        self.buffer.lines.append(line)
+        return self._add_text_record("!", directive, x, y, size)
+
+    def add_comment(self, comment: str, x: int = 0, y: int = 0, size: int = 2) -> int:
+        return self._add_text_record(";", comment, x, y, size)
+
+    def _add_text_record(self, marker: str, text: str, x: int, y: int, size: int) -> int:
+        escaped = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
+        self.buffer.lines.append(f"TEXT {x} {y} Left {size} {marker}{escaped}")
         self._reparse()
         return len(self.buffer.lines) - 1
 
@@ -738,12 +743,14 @@ def main() -> None:
     set_value.add_argument("--output")
 
     add_dir = sub.add_parser("add-directive", help="Add TEXT !directive record")
-    add_dir.add_argument("path")
-    add_dir.add_argument("directive")
-    add_dir.add_argument("--x", type=int, default=0)
-    add_dir.add_argument("--y", type=int, default=0)
-    add_dir.add_argument("--size", type=int, default=2)
-    add_dir.add_argument("--output")
+    add_comment = sub.add_parser("add-comment", help="Add TEXT ;comment record")
+    for text_parser, label in ((add_dir, "directive"), (add_comment, "comment")):
+        text_parser.add_argument("path")
+        text_parser.add_argument("text", metavar=label)
+        text_parser.add_argument("--x", type=int, default=0)
+        text_parser.add_argument("--y", type=int, default=0)
+        text_parser.add_argument("--size", type=int, default=2, help="LTspice text size code")
+        text_parser.add_argument("--output")
 
     new_p = sub.add_parser("new", help="Create a new empty schematic (Version 4 + SHEET)")
     new_p.add_argument("output")
@@ -821,9 +828,10 @@ def main() -> None:
         print(output)
         return
 
-    if args.cmd == "add-directive":
+    if args.cmd in ("add-directive", "add-comment"):
         doc = parse_asc(args.path)
-        doc.add_directive(args.directive, args.x, args.y, args.size)
+        add_text = doc.add_directive if args.cmd == "add-directive" else doc.add_comment
+        add_text(args.text, args.x, args.y, args.size)
         output = write_asc(doc, args.output)
         print(output)
         return

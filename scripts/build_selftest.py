@@ -8,7 +8,7 @@ guesses.
 
 What it proves:
   * ``new_document`` emits a valid, byte-clean header (LTspice-style CRLF).
-  * The append builders (add_flag/add_wire/add_symbol/add_directive) produce a
+  * The append builders for flags, wires, symbols, directives and comments produce a
     file that parses back with the exact record counts intended.
   * A schematic built entirely from scratch resolves to the correct netlist
     against a real symbol -- i.e. the wires actually connect the pins.
@@ -94,6 +94,15 @@ def run() -> None:
     check("directive/count", doc.counts.get("TEXT", 0) == 1, str(doc.counts))
     check("directive/body", doc.directives[0]["body"] == ".op",
           str(doc.directives[0]))
+
+    # A multiline comment is one TEXT record and leaves the directives alone.
+    directives = list(doc.directives)
+    comment_index = doc.add_comment("RC low-pass filter\r\nCheck .tran", x=16, y=32, size=3)
+    comment = doc.buffer.lines[comment_index]
+    check("comment/count", doc.counts.get("TEXT", 0) == 2, str(doc.counts))
+    check("comment/record", comment == r"TEXT 16 32 Left 3 ;RC low-pass filter\nCheck .tran",
+          repr(comment))
+    check("comment/directives_unchanged", doc.directives == directives, str(doc.directives))
 
     # 4. Editing a freshly built file is a one-line, read-back change.
     before = list(reparsed.buffer.lines)

@@ -165,9 +165,21 @@ upload-and-instruct pattern as [Any other AI](#any-other-ai-universal-fallback).
 
 ## Coding agents
 
-Copilot, Cursor, Windsurf, Codex CLI, and other agentic coding tools discover a skill
-from a conventional folder in your repo or home directory. Clone the skill into the
-matching path and the agent reads [`SKILL.md`](SKILL.md) on demand:
+From the project where you want to use the skill, run:
+
+```bash
+npx skills add muhammad345ishar/ltspice-agent-skill --skill ltspice
+```
+
+Add `--agent codex` or `--agent claude-code` to choose a specific agent. Add
+`--global` to install for all projects. To preview the available skill, run:
+
+```bash
+npx skills add muhammad345ishar/ltspice-agent-skill --list
+```
+
+For a manual install, clone into your agent's skill directory. The agent reads
+[`SKILL.md`](SKILL.md) on demand:
 
 | Tool | Skill path |
 |---|---|
@@ -182,13 +194,11 @@ matching path and the agent reads [`SKILL.md`](SKILL.md) on demand:
 git clone https://github.com/muhammad345ishar/ltspice-agent-skill.git .github/skills/ltspice
 ```
 
-Cross-tool installers also work — e.g. `npx skills add muhammad345ishar/ltspice-agent-skill`
-(skills.sh) or `skillkit install muhammad345ishar/ltspice-agent-skill` (SkillKit). Tools
-that key off `AGENTS.md` instead of a skills folder (Codex CLI, some Cursor/Windsurf
-setups) will still work if you reference `SKILL.md` from your `AGENTS.md`.
+SkillKit can also install the skill with `skillkit install muhammad345ishar/ltspice-agent-skill`.
+For agents that use `AGENTS.md`, you can reference `SKILL.md` from there.
 
-Whichever path you use, the folder must be named exactly `ltspice`, and the agent needs
-permission to run Python in the repo.
+Keep the skill folder named `ltspice` and allow the agent to run Python so it can
+use the bundled scripts.
 
 ---
 
