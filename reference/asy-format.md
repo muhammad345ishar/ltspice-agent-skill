@@ -71,12 +71,12 @@ offset **after applying the instance transform**. As implemented in
 | `R90` | `(−dy, dx)` |
 | `R180` | `(−dx, −dy)` |
 | `R270` | `(dy, −dx)` |
-| `M0` | mirror `dx → −dx`, then `R0` |
-| `M90` | mirror `dx → −dx`, then `R90` |
-| `M180` | mirror `dx → −dx`, then `R180` |
-| `M270` | mirror `dx → −dx`, then `R270` |
+| `M0` | `(−dx, dy)` |
+| `M90` | `(dy, dx)` |
+| `M180` | `(dx, −dy)` |
+| `M270` | `(−dy, −dx)` |
 
-So a mirror code is "flip in x, then rotate". The y-axis points **down** in
+A mirror code rotates first and then negates the resulting x. The y-axis points **down** in
 LTspice and `R90` turns the part clockwise on screen: a pin at `(16,0)` (right of
 the origin) moves to `(0,16)` (straight down). With the example above, `res`
 pins `(16,16)`/`(16,96)` land at `(224,112)` and `(144,112)`. Getting the R90/R270

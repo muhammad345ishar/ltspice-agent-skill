@@ -1,21 +1,88 @@
-# Authoring a `.asc` from scratch
+# Creating LTspice schematics and netlists
 
-Use this when the task is to **create a new LTspice schematic**, not edit an existing
-one. Read [asc-format.md](asc-format.md) for the record grammar and
-[spice-dialect.md](spice-dialect.md) for value/prefix rules first.
+## Generate both files from named pins
 
-## Build with the script, not by hand
+Copy the [RC filter JSON](../examples/from_pins/rc_filter.json) and edit its parts and directives.
+Each entry gives an LTspice symbol, an instance name, a SPICE value and a mapping from
+pin names to net names. Write the ground net as `"0"`. The generator also accepts `"GND"`
+and emits `0`. Use strings for values and nets, including numeric ones.
 
-Do not free-hand raw coordinate records into a file with a text editor — that is the
-positional editing this skill exists to avoid. Use the builder commands in
-[../scripts/ltspice_asc.py](../scripts/ltspice_asc.py); each one appends a valid record
-and re-parses the file so structure, encoding and record counts stay correct:
+```json
+{"name": "R1", "symbol": "res", "value": "10k", "rotation": "R270", "pins": {"A": "Vin", "B": "Vout"}}
+```
+
+```bash
+python3 scripts/ltspice_generate.py build examples/from_pins/rc_filter.json --output-dir build
+```
+
+- The `.cir` writer visits pins in the symbol's SPICE order. The resistor above becomes
+  `R1 Vin Vout 10k` for every rotation and every JSON key order.
+- The `.asc` writer places each part in its own area of the sheet. It rotates or mirrors
+  the stock pin offsets, draws a short wire from each pin, and labels its free end.
+  LTspice electrically joins every occurrence of the same label. Name spelling is
+  case-insensitive for nets and instance names. Pin keys use the spelling in the table.
+- Before publishing either file, the builder reopens both, traces the schematic wires to
+  their labels, and compares the ordered terminal nets to the design. A missing pin, an
+  unknown symbol or a connection mismatch stops the build. An existing destination file
+  is preserved. Use a fresh output directory to keep another revision.
+
+| Stock symbol | Instance prefix | Pin keys in SPICE order |
+|---|---|---|
+| `res`, `cap`, `ind` | `R`, `C`, `L` respectively | `A`, `B` |
+| `voltage`, `current`, `diode` | `V`, `I`, `D` respectively | `+`, `-` |
+| `npn`, `pnp` | `Q` | `C`, `B`, `E`. LTspice adds substrate node `0` to the card. |
+| `sw` | `S` | `A`, `B`, `NC+`, `NC-` |
+| `Opamps/opamp2` | `U` or `X` | `In+`, `In-`, `V+`, `V-`, `OUT`. LTspice prepends `X` to the schematic name, e.g. `U1` becomes `XU1`. |
+
+The optional `rotation` defaults to `R0` and accepts all eight entries in the transform
+table below. The stock pin data comes from LTspice 17.2.4. For another symbol, use the
+coordinate builder with the part's own `.asy`, as shown below.
+
+Put top-level SPICE statements such as `.ac`, `.tran`, `.param`, `.model` or
+`.include` in the JSON `directives` array, one statement per string. The deck writer
+adds `.end`. To simulate semiconductor, switch and subcircuit models, supply their
+definitions with `.model`, `.include` or `.lib`. A standalone deck needs explicit
+library references for catalog parts. Place relative model files beside the generated
+outputs. See [SPICE values and prefixes](spice-dialect.md).
+
+### Check the generated wiring
+
+```bash
+# Offline, check the label and terminal at each end of the generated circuit.
+python3 scripts/ltspice_generate.py verify examples/from_pins/rc_filter.json build/rc_filter.asc
+
+# After opening build/rc_filter.asc in LTspice and running it, check LTspice's own export.
+python3 scripts/ltspice_generate.py verify examples/from_pins/rc_filter.json build/rc_filter.net
+```
+
+The first command uses the bundled stock pin geometry and the generated named-wire
+layout. The second compares the top-level device terminals in an independently
+exported deck. It also works offline when the user supplies that export. These checks
+cover wiring. Run the circuit to validate the models, directives and electrical response.
+
+For the RC example, the repository includes a [native netlist from an independently
+drawn schematic of the same circuit](../examples/skill_samples/rc_ac_step/rc_ac_step.net).
+That file can be passed to `verify` immediately on a machine with only Python.
+
+On LTspice 17.2.4 for macOS, the [generated RC schematic](../examples/from_pins/rc_filter.asc)
+and [direct deck](../examples/from_pins/rc_filter.cir) produced identical complex AC
+samples and cutoffs of 1,591.58 Hz (10 nF) and 795.783 Hz (20 nF). A separate 88-instance
+schematic exercised every symbol above at all eight rotations and mirrors. Its native
+export matched every generated device card, including the BJT substrate and op-amp pin order.
+
+## Place components and continuous wires at specific coordinates
+
+Use the [coordinate builder](../scripts/ltspice_asc.py) when the drawing calls for
+custom symbols, specific placement or continuous interconnects. Each command appends
+a record and reparses the file. See the [schematic record grammar](asc-format.md).
 
 ```bash
 python scripts/ltspice_asc.py new circuit.asc                    # Version 4 + SHEET header
 python scripts/ltspice_asc.py add-symbol circuit.asc res 160 96 --inst R1 --value 10k
-python scripts/ltspice_asc.py add-wire   circuit.asc 144 112 64 112
-python scripts/ltspice_asc.py add-flag   circuit.asc 64 160 0     # label 0 = ground
+python scripts/ltspice_asc.py add-wire   circuit.asc 176 112 176 80
+python scripts/ltspice_asc.py add-flag   circuit.asc 176 80 in
+python scripts/ltspice_asc.py add-wire   circuit.asc 176 192 176 224
+python scripts/ltspice_asc.py add-flag   circuit.asc 176 224 0
 python scripts/ltspice_asc.py add-directive circuit.asc ".tran 10m"
 python scripts/ltspice_asc.py add-comment circuit.asc "RC low-pass filter" --x 16 --y 32 --size 3
 ```
@@ -80,7 +147,10 @@ The rotation transform is y-down and clockwise on screen (see `_transform_offset
 | R90 | (−dy, dx) |
 | R180 | (−dx, −dy) |
 | R270 | (dy, −dx) |
-| M0 | mirror x (−dx, dy), then rotate |
+| M0 | (−dx, dy) |
+| M90 | (dy, dx) |
+| M180 | (dx, −dy) |
+| M270 | (−dy, −dx) |
 
 Sanity check: under R90 a pin to the right of the origin, `(16,0)`, moves straight
 **down** to `(0,16)`. A stock `res` at `R90` therefore has its pins at `(x−16, y+16)`

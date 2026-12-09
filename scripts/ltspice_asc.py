@@ -34,7 +34,7 @@ except ImportError:
 
 KNOWN_KEYS = {"SYMBOL", "SYMATTR", "WIRE", "FLAG", "TEXT"}
 # Rotation/mirror codes LTspice accepts on a SYMBOL line. R = rotate clockwise,
-# M = mirror-then-rotate. See reference/authoring-asc.md for the transform.
+# M = rotate, then negate the resulting x. See reference/authoring-asc.md.
 VALID_ROTATIONS = {"R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270"}
 # Fallback pin offsets for stock symbols, used only when no real lib/sym tree
 # is available. Each list is in SpiceOrder; offsets are at R0.
@@ -416,6 +416,7 @@ def new_document(
     sheet_h: int = 680,
     encoding: str = "utf-8",
     newline: str = "\r\n",
+    bom: Optional[bytes] = None,
 ) -> AscDocument:
     """Create an empty but valid schematic (``Version 4`` + ``SHEET`` header).
 
@@ -424,7 +425,7 @@ def new_document(
     ``µ``) so the file stays encoding-clean; see reference/spice-dialect.md.
     """
     header = ["Version 4", f"SHEET 1 {int(sheet_w)} {int(sheet_h)}"]
-    buffer = new_ltspice_buffer(path, lines=header, encoding=encoding, newline=newline)
+    buffer = new_ltspice_buffer(path, lines=header, encoding=encoding, newline=newline, bom=bom)
     return parse_asc_from_buffer(buffer)
 
 
@@ -446,8 +447,8 @@ def _rotate(x: int, y: int, deg: int) -> Tuple[int, int]:
 
 def _transform_offset(dx: int, dy: int, rotation: str) -> Tuple[int, int]:
     if rotation.startswith("M"):
-        dx, dy = -dx, dy
-        return _rotate(dx, dy, int(rotation[1:]))
+        x, y = _rotate(dx, dy, int(rotation[1:]))
+        return -x, y
     if rotation.startswith("R"):
         return _rotate(dx, dy, int(rotation[1:]))
     raise ValueError(f"Unsupported rotation code '{rotation}'")
@@ -520,7 +521,7 @@ def _resolve_symbol_pins(
 
 
 def _build_geometric_netlist(
-    doc: AscDocument, symbol_dirs: Optional[List[str]] = None
+    doc: AscDocument, symbol_dirs: Optional[List[str]] = None, *, require_named_pins: bool = False
 ) -> Dict[str, object]:
     directories = [Path(p) for p in (symbol_dirs or [])]
     symbol_index = _build_symbol_index(directories)
@@ -592,6 +593,8 @@ def _build_geometric_netlist(
     root_name: Dict[int, str] = {}
     for root, labels in root_labels.items():
         unique = sorted(set(labels))
+        if require_named_pins and len({label.casefold() for label in unique}) > 1:
+            unresolved.append("Wire joins different named nets: " + ", ".join(unique))
         if "0" in unique:
             root_name[root] = "0"
         else:
@@ -612,6 +615,10 @@ def _build_geometric_netlist(
         value = symbol.symattrs.get("Value", symbol.symbol_name)
         if len(pin_nodes) < 2:
             continue
+        if require_named_pins:
+            for order, node in pin_nodes:
+                if dsu.find(node) not in root_labels:
+                    unresolved.append(f"{inst_name} pin {order} has no connected net label")
         pin_nodes_sorted = [node for _, node in sorted(pin_nodes, key=lambda item: item[0])]
         nets = [net_name(node) for node in pin_nodes_sorted]
         line = f"{inst_name} {' '.join(nets)} {value}"

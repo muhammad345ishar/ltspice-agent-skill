@@ -60,7 +60,7 @@ No other keywords appear. `BUS` and `BUSTAP` are documented elsewhere but absent
 
 ### 2.2 Rotation / mirror codes
 
-Eight values, all observed: `R0` (32,062), `R90` (8,401), `R270` (4,163), `M180` (1,864), `M90` (934), `M270` (933), `M0` (857), `R180` (467). `R` = rotation in degrees clockwise; `M` = mirrored then rotated. You need these to compute absolute pin positions from symbol-relative ones.
+Eight values were observed, including `R0` (32,062), `R90` (8,401), `R270` (4,163), `M180` (1,864), `M90` (934), `M270` (933), `M0` (857) and `R180` (467). Both codes rotate clockwise in screen coordinates. For `M`, negate the resulting x coordinate after rotation. Add the instance origin to obtain absolute pin positions.
 
 ### 2.3 `WINDOW` id → attribute mapping
 

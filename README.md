@@ -2,8 +2,8 @@
 
 An Agent Skill that lets an AI **read, edit, create, and run** LTspice files —
 schematics (`.asc`), symbols (`.asy`), waveforms (`.raw`), logs (`.log`) and
-netlists (`.net`). It edits existing schematics without disturbing their bytes, and
-builds new ones from scratch record by record.
+netlists (`.net`, `.cir`). A single JSON pin map generates an editable `.asc` and a
+matching `.cir` from scratch. Both can be built and checked offline.
 
 Pure Python standard library, no dependencies. Python 3.8+.
 
@@ -29,6 +29,7 @@ edits are semantic rather than positional.
 - [SKILL.md](SKILL.md) — routing instructions the agent reads.
 - [scripts/](scripts) — the implementation:
   - [ltspice_asc.py](scripts/ltspice_asc.py) — parse, summarise, edit, build and netlist `.asc`
+  - [ltspice_generate.py](scripts/ltspice_generate.py) — generate a schematic and deck from named pins and check their connections
   - [ltspice_asy.py](scripts/ltspice_asy.py) — parse and write `.asy` symbols
   - [ltspice_raw.py](scripts/ltspice_raw.py) — parse and CSV-export `.raw` waveforms
   - [ltspice_log.py](scripts/ltspice_log.py) — parse `.log` measurements and errors
@@ -49,6 +50,7 @@ edits are semantic rather than positional.
   [mutation_gate.py](scripts/mutation_gate.py) ·
   [roundtrip_harness.py](scripts/roundtrip_harness.py) ·
   [build_selftest.py](scripts/build_selftest.py) ·
+  [generate_selftest.py](scripts/generate_selftest.py) ·
   [raw_selftest.py](scripts/raw_selftest.py) ·
   [log_selftest.py](scripts/log_selftest.py) ·
   [netlist_selftest.py](scripts/netlist_selftest.py) ·
@@ -81,6 +83,18 @@ See [INSTALL.md](INSTALL.md) for supported agents and platform-specific setup.
 
 ## Quick start
 
+To create a circuit, copy the [example JSON](examples/from_pins/rc_filter.json).
+Each component names its terminal nets, such as `{"+": "Vin", "-": "0"}`
+on a voltage source. The command places the symbols and wires and writes both files.
+
+```bash
+python3 scripts/ltspice_generate.py build examples/from_pins/rc_filter.json --output-dir build
+```
+
+Open the [generated schematic](examples/from_pins/rc_filter.asc) or read its
+[companion netlist](examples/from_pins/rc_filter.cir). The [authoring guide](reference/authoring-asc.md)
+lists the supported symbols and explains how to check an export from LTspice.
+
 ```bash
 # understand a schematic
 python scripts/ltspice_asc.py summary path/to/circuit.asc
@@ -90,11 +104,13 @@ python scripts/ltspice_asc.py set-value path/to/circuit.asc R1 10k --output out.
 python scripts/ltspice_asc.py add-directive path/to/circuit.asc ".tran 10m" --output out.asc
 python scripts/ltspice_asc.py add-comment path/to/circuit.asc "RC low-pass filter" --x 16 --y 32 --output out.asc
 
-# build a new one from scratch — each command appends one valid record
+# place a part and its two labeled wires at specific coordinates
 python scripts/ltspice_asc.py new circuit.asc
 python scripts/ltspice_asc.py add-symbol circuit.asc res 160 96 --inst R1 --value 10k
-python scripts/ltspice_asc.py add-wire   circuit.asc 176 96 176 160
-python scripts/ltspice_asc.py add-flag   circuit.asc 176 160 0
+python scripts/ltspice_asc.py add-wire   circuit.asc 176 112 176 80
+python scripts/ltspice_asc.py add-flag   circuit.asc 176 80 in
+python scripts/ltspice_asc.py add-wire   circuit.asc 176 192 176 224
+python scripts/ltspice_asc.py add-flag   circuit.asc 176 224 0
 python scripts/ltspice_asc.py add-directive circuit.asc ".tran 10m"
 # see reference/authoring-asc.md for coordinates, the 16-unit grid and verifying connectivity
 
@@ -151,6 +167,7 @@ python scripts/log_selftest.py
 python scripts/netlist_selftest.py
 python scripts/run_selftest.py
 python scripts/build_selftest.py
+python scripts/generate_selftest.py
 python scripts/ngspice_selftest.py  # also simulates the Wien example when ngspice is installed
 python scripts/mutation_gate.py examples/skill_samples
 ```

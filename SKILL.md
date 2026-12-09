@@ -1,7 +1,15 @@
 ---
 name: ltspice
-description: "Read, create, edit and verify LTspice schematics and symbols, inspect netlists, run simulations and interpret waveforms or measurements. Use for LTspice .asc, .asy, .net, .cir, .raw, .log or .plt files, including offline wiring checks and interpretation of saved runs with Python."
+description: "Generate new LTspice .asc schematics and .cir netlists from named component pins. Read, edit and verify LTspice schematics and symbols, run simulations, and interpret .net, .raw, .log or .plt files, including offline wiring checks and analysis of saved runs with Python."
 ---
+
+**Generate a new schematic and netlist with Python alone.** Copy the [RC pin map](examples/from_pins/rc_filter.json) and specify each component's symbol, value and pin connections. For example, `"pins": {"A": "Vin", "B": "Vout"}` connects a resistor between those two nets.
+
+```bash
+python3 scripts/ltspice_generate.py build examples/from_pins/rc_filter.json --output-dir build
+```
+
+This writes `build/rc_filter.asc` and `build/rc_filter.cir`. The generator positions short, labeled wires at the stock symbol pins and checks every ordered terminal against the input. Equal labels join across the sheet. See the [supported symbols and native verification command](reference/authoring-asc.md#generate-both-files-from-named-pins).
 
 Hard warning first: never read `.asc` or `.asy` with a plain `open()` text decode guess. Use [scripts/ltspice_asc.py](scripts/ltspice_asc.py) and [scripts/ltspice_asy.py](scripts/ltspice_asy.py), or manually apply this decode order: BOM, UTF-16LE no-BOM heuristic (`b[1]==0 and b[3]==0`), strict UTF-8, then cp1252. Never use replacement decoding because it corrupts component values containing `µ`.
 
@@ -17,8 +25,9 @@ Routing tree:
 - To establish connectivity, use a native netlist generated from the current schematic when available. On macOS 17.2.4, opening the schematic and clicking **Run** writes the netlist beside it. Offline, use the geometric fallback and inspect its warnings.
 - The fallback's built-in pin offsets for stock parts (`res`, `cap`, `voltage`, `npn`, `pnp`, `sw`, `opamp2`, …) were checked against the LTspice 17.2.4 `lib/sym`, but your library may differ. Pass `--symbol-dir <LTspice lib/sym>` to resolve them from the real files. Always read the `warnings` list before quoting connectivity: a `GEOMETRY FAILURE` warning means every pin landed on its own node and the netlist describes a disconnected circuit — report that, do not describe it as the circuit.
 
-2) User wants to create a new schematic (`.asc`) from scratch
-- Primary script: [scripts/ltspice_asc.py](scripts/ltspice_asc.py) builder commands — `new`, `add-symbol`, `add-wire`, `add-flag`, `add-directive`, `add-comment`. Each append re-parses the schematic.
+2) User wants to create a new schematic (`.asc`) or netlist (`.cir`) from scratch
+- For the ten supported stock symbols, use [ltspice_generate.py](scripts/ltspice_generate.py) with the pin map above. Run `verify DESIGN.json CIRCUIT.asc` for an offline wiring check. After exporting the current schematic in LTspice, run `verify DESIGN.json CIRCUIT.net` for an independent terminal comparison.
+- For custom symbols or a specified continuous-wire layout, use the [coordinate builder](scripts/ltspice_asc.py) commands `new`, `add-symbol`, `add-wire`, `add-flag`, `add-directive` and `add-comment`. Read the pin positions from the relevant `.asy`.
 - Read [reference/authoring-asc.md](reference/authoring-asc.md) first: the record grammar, the 16-unit grid, the y-down coordinate/rotation system, and how a component pin only connects when a wire endpoint or flag lands exactly on its absolute pin coordinate.
 - Value/prefix rules before writing numbers: [reference/spice-dialect.md](reference/spice-dialect.md).
 - Check which node each component terminal belongs to. Use LTspice's current netlist as an independent reference. Offline, pass real `.asy` files to `netlist --force-fallback --symbol-dir` when available. With stock pin data, run the [offline connectivity tests](scripts/netlist_selftest.py) and report any uncertain symbol or junction in the user's design.
@@ -86,5 +95,5 @@ Write-safety rule:
 - Apply targeted semantic edits only.
 - Preserve untouched bytes (encoding/BOM/newline style and unchanged lines).
 - Never regenerate an entire schematic when changing one component value or one directive.
-- When creating a new schematic, use the builder commands in [reference/authoring-asc.md](reference/authoring-asc.md) to preserve structure, encoding and record counts.
+- When creating a new schematic, follow the [pin-map or coordinate workflow](reference/authoring-asc.md) and verify the resulting terminals.
 - After any edit, confirm the change read back. See [scripts/mutation_gate.py](scripts/mutation_gate.py) for the property an edit must satisfy: exactly one changed line, correct readback, encoding/BOM/newline intact.

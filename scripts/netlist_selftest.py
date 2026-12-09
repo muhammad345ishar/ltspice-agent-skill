@@ -124,6 +124,9 @@ def run() -> None:
     check("rot/R90", tf(16, 0, "R90") == (0, 16), str(tf(16, 0, "R90")))
     check("rot/R270", tf(16, 0, "R270") == (0, -16), str(tf(16, 0, "R270")))
     check("rot/R180", tf(16, 0, "R180") == (-16, 0), str(tf(16, 0, "R180")))
+    # Native LTspice 17.2.4 joined the emitter (64,96) at these signed offsets.
+    check("rot/M90_emitter", tf(64, 96, "M90") == (96, 64), str(tf(64, 96, "M90")))
+    check("rot/M270_emitter", tf(64, 96, "M270") == (-96, -64), str(tf(64, 96, "M270")))
     # pnp at M180 (confirmed from a screenshot of an opened schematic):
     # emitter on top, collector below it, base to the left.
     c, b, e = (tf(x, y, "M180") for x, y in [(64, 0), (0, 48), (64, 96)])

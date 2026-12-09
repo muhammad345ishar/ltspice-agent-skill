@@ -1,0 +1,13 @@
+{
+  "title": "Stepped RC low-pass filter",
+  "components": [
+    {"name": "V1", "symbol": "voltage", "value": "AC 1", "pins": {"+": "Vin", "-": "0"}},
+    {"name": "R1", "symbol": "res", "value": "10k", "rotation": "R270", "pins": {"A": "Vin", "B": "Vout"}},
+    {"name": "C1", "symbol": "cap", "value": "{cap_value}", "pins": {"A": "Vout", "B": "0"}}
+  ],
+  "directives": [
+    ".ac dec 100 10 100k",
+    ".step param cap_value list 10n 20n",
+    ".meas AC cutoff WHEN mag(V(Vout)/V(Vin))=1/sqrt(2) FALL=1"
+  ]
+}
