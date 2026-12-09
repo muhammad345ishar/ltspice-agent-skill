@@ -4,16 +4,31 @@ from __future__ import annotations
 
 import argparse
 import json
+import plistlib
 import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional, Tuple
+from xml.parsers.expat import ExpatError
+
+
+MAC_DECK_ONLY_VERSION = "17.2.4"
+MAC_SCHEMATIC_GUIDANCE = (
+    "LTspice 17.2.4 on macOS takes a .net or .cir deck in batch mode. "
+    "Open a scratch copy of the .asc in LTspice and click Run to generate "
+    "its companion .net. Read that .net for connectivity or pass it to "
+    "ltspice_run.py run for batch simulation."
+)
 
 
 def locate_ltspice(explicit: Optional[str] = None) -> str:
-    if explicit and Path(explicit).exists():
-        return explicit
+    if explicit:
+        if Path(explicit).is_file():
+            return str(Path(explicit).absolute())
+        wrapper = shutil.which(explicit)
+        if wrapper:
+            return wrapper
 
     candidates = [
         shutil.which("LTspice"),
@@ -30,18 +45,38 @@ def locate_ltspice(explicit: Optional[str] = None) -> str:
     )
 
 
-def _is_fresh(path: Path, started_at: float) -> bool:
-    """True if the file exists and was written by the run that began at started_at.
+def _mac_bundle_version(binary: str) -> Optional[str]:
+    executable = Path(binary).resolve()
+    contents = executable.parent.parent
+    if (
+        executable.parent.name != "MacOS"
+        or contents.name != "Contents"
+        or contents.parent.suffix.lower() != ".app"
+    ):
+        return None
+    try:
+        with (contents / "Info.plist").open("rb") as source:
+            metadata = plistlib.load(source)
+    except (OSError, plistlib.InvalidFileException, ValueError, ExpatError):
+        return None
+    if not isinstance(metadata, dict):
+        return None
+    if (
+        metadata.get("CFBundleIdentifier") != "com.analog.LTspice.App"
+        or metadata.get("CFBundleExecutable") != executable.name
+    ):
+        return None
+    version = metadata.get("CFBundleShortVersionString")
+    return version if isinstance(version, str) else None
 
-    Existence alone is not enough: LTspice writes output next to the schematic,
-    so a previous run's .raw/.log is usually already sitting there. Combined with
-    LTspice's habit of returning exit code 0 even when it produced nothing, an
-    existence-only check hands back last run's results as if they were current.
-    The 2 s slack absorbs filesystem timestamp granularity.
-    """
-    if not path.exists():
-        return False
-    return path.stat().st_mtime >= started_at - 2.0
+
+def _output_signature(path: Path) -> Optional[Tuple[int, int, int, int]]:
+    """File identity and write metadata. Permission changes alone leave output stale."""
+    try:
+        state = path.stat()
+    except FileNotFoundError:
+        return None
+    return (state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns)
 
 
 def run_headless(
@@ -52,18 +87,26 @@ def run_headless(
 ) -> dict:
     binary = locate_ltspice(ltspice_binary)
     sch = Path(schematic).resolve()
-    if not sch.exists():
-        raise FileNotFoundError(f"Schematic not found: {sch}")
+    if not sch.is_file():
+        raise FileNotFoundError(f"LTspice input not found: {sch}")
 
-    cmd: List[str] = [binary, "-b", "-Run", str(sch)]
+    if _mac_bundle_version(binary) == MAC_DECK_ONLY_VERSION:
+        if sch.suffix.lower() == ".asc":
+            raise RuntimeError(MAC_SCHEMATIC_GUIDANCE)
+        if sch.suffix.lower() not in {".net", ".cir"}:
+            raise ValueError("Pass a .net or .cir SPICE deck to the macOS batch runner.")
+        cmd = [binary, "-b", str(sch)]
+    else:
+        cmd = [binary, "-b", "-Run", str(sch)]
     if ascii_raw:
         cmd.insert(1, "-ascii")
 
     raw_path = sch.with_suffix(".raw")
     log_path = sch.with_suffix(".log")
-    pre_existing = [p.name for p in (raw_path, log_path) if p.exists()]
+    outputs = (raw_path, log_path)
+    before = {path: _output_signature(path) for path in outputs}
 
-    start = time.time()
+    start = time.monotonic()
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
@@ -71,20 +114,21 @@ def run_headless(
             f"Headless LTspice run timed out after {timeout_s}s for {sch.name}"
         ) from exc
 
-    duration = time.time() - start
+    duration = time.monotonic() - start
+    after = {path: _output_signature(path) for path in outputs}
+    fresh = {path: after[path] is not None and after[path] != before[path] for path in outputs}
+    stale_outputs = [path.name for path in outputs if after[path] is not None and not fresh[path]]
     if proc.returncode != 0:
-        details = proc.stderr.strip() or proc.stdout.strip()
+        details = proc.stderr.strip() or proc.stdout.strip() or f"exit status {proc.returncode}"
+        if fresh[log_path]:
+            details += f". See {log_path}"
         raise RuntimeError(f"Headless LTspice run failed: {details}")
 
-    raw_fresh = _is_fresh(raw_path, start)
-    log_fresh = _is_fresh(log_path, start)
-    if not raw_fresh and not log_fresh:
-        if pre_existing:
+    if not any(fresh.values()):
+        if stale_outputs:
             raise RuntimeError(
-                "LTspice reported success but wrote no new output. Files "
-                f"{', '.join(pre_existing)} exist but predate this run, so they are "
-                "results from an earlier simulation and must not be reported as "
-                "current. Check the .log for a convergence or model error."
+                "LTspice reported success but wrote no new output. "
+                f"These files are unchanged from before the run: {', '.join(stale_outputs)}."
             )
         raise RuntimeError(
             "LTspice reported success but produced neither .raw nor .log output."
@@ -94,14 +138,9 @@ def run_headless(
         "ltspice_binary": binary,
         "schematic": str(sch),
         "duration_s": round(duration, 3),
-        "raw": str(raw_path) if raw_fresh else None,
-        "log": str(log_path) if log_fresh else None,
-        # Output LTspice did not refresh this run; stale, do not read as current.
-        "stale_outputs": [
-            p.name
-            for p, fresh in ((raw_path, raw_fresh), (log_path, log_fresh))
-            if p.exists() and not fresh
-        ],
+        "raw": str(raw_path) if fresh[raw_path] else None,
+        "log": str(log_path) if fresh[log_path] else None,
+        "stale_outputs": stale_outputs,
         "stdout": proc.stdout.strip(),
         "stderr": proc.stderr.strip(),
     }
@@ -112,10 +151,17 @@ def emit_netlist(
 ) -> dict:
     binary = locate_ltspice(ltspice_binary)
     sch = Path(schematic).resolve()
+    if not sch.is_file():
+        raise FileNotFoundError(f"LTspice input not found: {sch}")
+    if _mac_bundle_version(binary) == MAC_DECK_ONLY_VERSION:
+        if sch.suffix.lower() in {".net", ".cir"}:
+            raise ValueError(
+                f"{sch.name} is already a netlist. Pass it to the run command to simulate."
+            )
+        raise RuntimeError(MAC_SCHEMATIC_GUIDANCE)
     cmd = [binary, "-netlist", str(sch)]
     net_path = sch.with_suffix(".net")
-    existed = net_path.exists()
-    start = time.time()
+    before = _output_signature(net_path)
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
@@ -123,15 +169,16 @@ def emit_netlist(
             f"LTspice netlist generation timed out after {timeout_s}s for {sch.name}"
         ) from exc
     if proc.returncode != 0:
-        details = proc.stderr.strip() or proc.stdout.strip()
+        details = proc.stderr.strip() or proc.stdout.strip() or f"exit status {proc.returncode}"
         raise RuntimeError(f"LTspice netlist generation failed: {details}")
-    if not _is_fresh(net_path, start):
-        if existed:
-            raise RuntimeError(
-                f"LTspice returned success but did not rewrite {net_path.name}; the "
-                "existing file is from an earlier run and would be a stale netlist."
-            )
+    after = _output_signature(net_path)
+    if after is None:
         raise RuntimeError("Netlist command returned success but no .net file was produced.")
+    if after == before:
+        raise RuntimeError(
+            f"LTspice returned success but did not rewrite {net_path.name}. "
+            "The existing file is unchanged from before the run."
+        )
     return {
         "ltspice_binary": binary,
         "schematic": str(sch),
@@ -142,6 +189,13 @@ def emit_netlist(
 def probe_capabilities(ltspice_binary: Optional[str] = None) -> dict:
     binary = locate_ltspice(ltspice_binary)
     results = {"binary": binary, "commands": {}}
+    if _mac_bundle_version(binary) == MAC_DECK_ONLY_VERSION:
+        results.update(
+            version=MAC_DECK_ONLY_VERSION,
+            version_source="Info.plist",
+            guidance=[MAC_SCHEMATIC_GUIDANCE],
+        )
+        return results
     probes = {
         "help": [binary, "-help"],
         "version": [binary, "-version"],
@@ -164,7 +218,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     run = sub.add_parser("run")
-    run.add_argument("schematic")
+    run.add_argument("schematic", help="LTspice schematic or SPICE deck")
     run.add_argument("--ltspice")
     run.add_argument("--ascii", action="store_true")
     run.add_argument("--timeout", type=int, default=300)
@@ -178,29 +232,18 @@ def main() -> None:
     probe.add_argument("--ltspice")
 
     args = parser.parse_args()
-    if args.cmd == "run":
-        print(
-            json.dumps(
-                run_headless(
-                    args.schematic,
-                    args.ltspice,
-                    ascii_raw=args.ascii,
-                    timeout_s=args.timeout,
-                ),
-                indent=2,
+    try:
+        if args.cmd == "run":
+            result = run_headless(
+                args.schematic, args.ltspice, ascii_raw=args.ascii, timeout_s=args.timeout
             )
-        )
-        return
-    if args.cmd == "netlist":
-        print(
-            json.dumps(
-                emit_netlist(args.schematic, args.ltspice, timeout_s=args.timeout),
-                indent=2,
-            )
-        )
-        return
-    if args.cmd == "probe":
-        print(json.dumps(probe_capabilities(args.ltspice), indent=2))
+        elif args.cmd == "netlist":
+            result = emit_netlist(args.schematic, args.ltspice, timeout_s=args.timeout)
+        else:
+            result = probe_capabilities(args.ltspice)
+    except (OSError, RuntimeError, ValueError) as exc:
+        parser.exit(1, f"{exc}\n")
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

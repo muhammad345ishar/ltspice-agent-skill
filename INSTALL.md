@@ -19,10 +19,10 @@ Repo: https://github.com/muhammad345ishar/ltspice-agent-skill
 > run code on your behalf. These scripts are stdlib-only and make no network calls,
 > but you should confirm that yourself rather than take a stranger's word for it.
 
-> **In chat, the AI can read and edit LTspice files but cannot run real simulations**
-> (there is no LTspice binary in a chat sandbox). Everything else — summarising a
-> schematic, listing/changing component values, adding directives, reading `.raw`
-> and `.log` output you upload — works.
+> **With Python alone**, the agent can edit schematics, check supported wiring
+> and read native waveforms and measurements. Include `examples/` in the
+> installation to give it the real reference files and offline tests. A new
+> LTspice run requires an LTspice installation. [Try the stepped filter](reference/stepped-rc.md)
 
 Jump to your platform:
 
@@ -208,8 +208,8 @@ The skill degrades gracefully to "a folder of CLI tools plus instructions." If y
 can **run Python and read uploaded files**, you can use it anywhere:
 
 1. Clone or download the repo.
-2. Upload [`scripts/`](scripts) (and optionally [`reference/`](reference)), or a `.zip`
-   of the whole repo.
+2. Upload the skill folder or a ZIP that preserves `SKILL.md`, [scripts/](scripts/),
+   [reference/](reference/) and [examples/](examples/) in their original layout.
 3. Paste the contents of [`SKILL.md`](SKILL.md) as your first message so the model knows
    the routing rules and the encoding traps.
 4. Attach your `.asc` / `.raw` / `.log` file and ask your question.
@@ -220,6 +220,7 @@ The scripts run standalone too — nothing about them is agent-specific:
 python scripts/ltspice_asc.py summary path/to/circuit.asc
 python scripts/ltspice_asc.py set-value path/to/circuit.asc R1 4.7k --output out.asc
 python scripts/ltspice_raw.py summary path/to/circuit.raw --no-values
+python scripts/raw_selftest.py
 ```
 
 ---
@@ -228,9 +229,9 @@ python scripts/ltspice_raw.py summary path/to/circuit.raw --no-values
 
 - Agent Skills can execute code. **Read `scripts/` before installing** anything from a
   repo you don't control. This skill is stdlib-only and makes no network requests.
-- In chat sandboxes there's no LTspice binary, so simulation and authoritative netlist
-  generation don't run there — reading and editing files does. See
-  [Known gaps](README.md#known-gaps) for what is and isn't verified.
+- A native netlist or waveform supplied with a circuit can be read offline.
+  For a new numerical prediction, identify the analysis and simulator used.
+  See [validation coverage](README.md#known-gaps).
 
 ## References
 

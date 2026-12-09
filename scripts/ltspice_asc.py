@@ -5,8 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shutil
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -28,8 +26,10 @@ except ImportError:
 
 try:
     from .ltspice_asy import parse_asy
+    from .ltspice_run import emit_netlist, locate_ltspice
 except ImportError:
     from ltspice_asy import parse_asy
+    from ltspice_run import emit_netlist, locate_ltspice
 
 
 KNOWN_KEYS = {"SYMBOL", "SYMATTR", "WIRE", "FLAG", "TEXT"}
@@ -44,7 +44,7 @@ VALID_ROTATIONS = {"R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270"}
 # schematics (res/cap/voltage/opamp2 from the DAC and Class AB lab builds;
 # npn/pnp/sw from screenshots). Other LTspice versions or edited libraries can
 # differ, so instances resolved here still get a warning -- pass --symbol-dir
-# at the real lib/sym tree, or use LTspice -netlist, for authoritative pins.
+# at the real lib/sym tree or generate a native netlist for authoritative pins.
 PRIMITIVE_PIN_OFFSETS = {
     "res": [(16, 16), (16, 96)],
     "ind": [(16, 16), (16, 96)],
@@ -641,7 +641,7 @@ def _build_geometric_netlist(
             "disconnected circuit and must not be reported as the circuit's "
             "connectivity. Likely cause: pin offsets do not match the symbols "
             "actually used. Supply the LTspice lib/sym tree via --symbol-dir, or "
-            "use LTspice -netlist."
+            "generate a native netlist in LTspice."
         )
     elif isolated:
         warnings.append(
@@ -659,30 +659,16 @@ def _build_geometric_netlist(
 
 
 def extract_netlist_with_ltspice(path: str, ltspice_binary: str) -> str:
-    schematic = Path(path)
-    cmd = [ltspice_binary, "-netlist", str(schematic)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    if proc.returncode != 0:
-        stderr = proc.stderr.strip() or proc.stdout.strip()
-        raise RuntimeError(f"LTspice netlist generation failed: {stderr}")
-    netlist = schematic.with_suffix(".net")
-    if not netlist.exists():
-        raise RuntimeError("LTspice reported success but no .net file was produced.")
-    return netlist.read_text(encoding="utf-8", errors="strict")
+    result = emit_netlist(path, ltspice_binary)
+    text = read_ltspice_text(result["netlist"]).text
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def resolve_ltspice_binary(explicit: Optional[str] = None) -> Optional[str]:
-    if explicit:
-        return explicit
-    candidates = [
-        shutil.which("LTspice"),
-        shutil.which("ltspice"),
-        "/Applications/LTspice.app/Contents/MacOS/LTspice",
-    ]
-    for candidate in candidates:
-        if candidate and Path(candidate).exists():
-            return candidate
-    return None
+    try:
+        return locate_ltspice(explicit)
+    except FileNotFoundError:
+        return None
 
 
 def build_netlist(
@@ -703,7 +689,7 @@ def build_netlist(
                     "unresolved": [],
                     "warnings": warnings,
                 }
-            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            except (RuntimeError, OSError) as exc:
                 warnings.append(str(exc))
         else:
             warnings.append("No LTspice binary found; using geometric fallback.")

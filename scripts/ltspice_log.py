@@ -7,6 +7,10 @@ Single-run ``.meas`` result -- the value follows ``=``, not the colon::
     vpp: MAX(v(out))-MIN(v(out))=2.5 FROM 0 TO 0.001
     vout: v(out)=2.49999 at 0.0005
 
+Single-run WHEN -- the value is the sweep coordinate after uppercase AT::
+
+    cutoff: mag(v(vout))=1/sqrt(2) AT 1591.58
+
 Multi-line ``.meas`` (trig/targ), where the final line repeats the name::
 
     tr: trig=1.4999 at 1.0055e-05
@@ -18,6 +22,10 @@ Stepped run -- one table per measurement, one row per step::
     Measurement: tr
       step    trig         targ         tr
          1    1.0055e-05   2.7069e-05   1.7014e-05
+
+Trigger-to-target duration, also emitted as a single line::
+
+    tp=0.0101355 FROM 0.0200701 TO 0.0302056
 
 Operating point, tab separated::
 
@@ -33,8 +41,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 try:
     from .ltspice_common import read_ltspice_text
@@ -43,12 +52,27 @@ except ImportError:
 
 
 NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+BODE = rf"\(\s*(?P<db>{NUMBER}|-inf)dB,\s*(?P<degrees>{NUMBER})°\s*\)"
+BODE_RESULT = re.compile(BODE, re.IGNORECASE)
+TABLE_CELL = re.compile(rf"{BODE}|\S+", re.IGNORECASE)
+POSITION_COLUMNS = {"at", "from", "to"}
 
 # name: <expression>=<value> [FROM a TO b] | [AT t]
 MEASURE_EXPR = re.compile(
-    rf"^(?P<name>[A-Za-z_][\w.]*)\s*:\s*(?P<expr>.*?)=\s*(?P<value>{NUMBER})"
+    rf"^(?P<name>[A-Za-z_][\w.]*)\s*:\s*(?P<expr>.*?)=\s*(?P<value>{NUMBER}|{BODE})"
     rf"(?:\s+FROM\s+(?P<from>{NUMBER})\s+TO\s+(?P<to>{NUMBER}))?"
     rf"(?:\s+AT\s+(?P<at>{NUMBER}))?\s*$",
+    re.IGNORECASE,
+)
+# In native logs WHEN keeps its original condition and prints uppercase AT.
+# FIND prints the evaluated result and lowercase at (even for FIND ... WHEN).
+MEASURE_WHEN = re.compile(
+    rf"^(?P<name>[A-Za-z_][\w.]*)\s*:\s*(?P<expr>.+?=.+?)\s+AT\s+(?P<at>{NUMBER})\s*$"
+)
+# name=<duration> FROM a TO b, without the colon or expression.
+MEASURE_SPAN = re.compile(
+    rf"^(?P<name>[A-Za-z_][\w.]*)\s*=\s*(?P<value>{NUMBER})"
+    rf"\s+FROM\s+(?P<from>{NUMBER})\s+TO\s+(?P<to>{NUMBER})\s*$",
     re.IGNORECASE,
 )
 # name: <value>   (plain form, optionally followed by a type word)
@@ -63,11 +87,12 @@ CONTINUATION = re.compile(
 )
 MEASUREMENT_HEADER = re.compile(r"^Measurement:\s*(?P<name>\S+)\s*$", re.IGNORECASE)
 STEP_DIRECTIVE = re.compile(r"^\.step\b(?P<body>.*)$", re.IGNORECASE)
-STEP_ROW = re.compile(r"^(?P<step>\d+)\s+(?P<rest>.+)$")
+STEP_ROW = re.compile(r"^(?P<step>\d+)(?: *\t| +)(?P<cells>.*)$")
 OP_HEADER = re.compile(r"^-+\s*Operating Point\s*-+$", re.IGNORECASE)
 ELAPSED = re.compile(rf"Total elapsed time:\s*(?P<seconds>{NUMBER})", re.IGNORECASE)
 ERROR_PATTERN = re.compile(r"\b(error|fatal|aborted|failed to converge)\b", re.IGNORECASE)
 WARNING_PATTERN = re.compile(r"\bwarning\b", re.IGNORECASE)
+FAILED_MEASUREMENT = re.compile(r"""^Measurement\s+["'].+?["']\s+fail'?ed\b""", re.IGNORECASE)
 THD = re.compile(rf"Total Harmonic Distortion:\s*(?P<value>{NUMBER})", re.IGNORECASE)
 # Run-context lines, all observed in a real LTspice 17.2.4 log:
 #   "LTspice 17.2.4 for MacOS"
@@ -93,9 +118,76 @@ def _to_float(text: Optional[str]) -> Optional[float]:
     if text is None:
         return None
     try:
-        return float(text)
+        value = float(text)
+        return value if math.isfinite(value) else None
     except ValueError:
         return None
+
+
+def _measurement_value(text: str) -> Tuple[Optional[float], Optional[dict]]:
+    match = BODE_RESULT.fullmatch(text)
+    if match is None:
+        return _to_float(text), None
+
+    db = _to_float(match["db"])
+    degrees = _to_float(match["degrees"])
+    if degrees is None or (db is None and match["db"].lower() != "-inf"):
+        return None, None
+    bode = {"magnitude_db": db, "phase_degrees": degrees}
+
+    # LTspice also displays real-valued AC expressions in Bode form. A
+    # negative real result (such as ph(V(out))) has a displayed angle of
+    # 180 degrees. Keep the original display for genuinely complex results.
+    if db is None:
+        return 0.0, bode
+    if degrees != 0.0 and abs(degrees) != 180.0:
+        return None, bode
+    try:
+        magnitude = 10.0 ** (db / 20.0)
+    except OverflowError:
+        return None, bode
+    signed = magnitude if degrees == 0.0 else -magnitude
+    return signed, bode
+
+
+def _table_row(match: re.Match, columns: List[str], name: str) -> dict:
+    """Read the labeled result separately from its sweep coordinates."""
+    body = match["cells"]
+    if "\t" in body:
+        cells = [cell.strip() for cell in body.split("\t")]
+    else:
+        cells = [cell[0] for cell in TABLE_CELL.finditer(body)]
+    row = {"step": int(match["step"]), "value": None, "raw": match[0].strip()}
+    if not columns:
+        # A headerless row with just one value is unambiguous.
+        if len(cells) != 1:
+            return row
+        result = _measurement_value(cells[0])
+    else:
+        if len(columns) - 1 != len(cells):
+            return row
+        results = {
+            column: _measurement_value(cell) for column, cell in zip(columns[1:], cells)
+        }
+        for column, parsed in results.items():
+            if column not in row:
+                row[column] = parsed[0]
+        candidates = [column for column in results if column.lower() not in POSITION_COLUMNS]
+        if len(candidates) == 1:
+            result_column = candidates[0]
+        else:
+            result_column = next(
+                (column for column in candidates if column.lower() == name.lower()), None
+            )
+        if result_column is None:
+            return row
+        result = results[result_column]
+        if result_column.lower() != name.lower():
+            row["expression"] = result_column
+    row["value"], bode = result
+    if bode is not None:
+        row["value_bode"] = bode
+    return row
 
 
 def parse_log(path: str) -> Dict[str, object]:
@@ -104,7 +196,11 @@ def parse_log(path: str) -> Dict[str, object]:
 
     measurements: List[dict] = []
     stepped: List[dict] = []
-    step_directives: List[str] = []
+    step_directives = [
+        match["body"].strip()
+        for line in lines
+        if (match := STEP_DIRECTIVE.match(line.strip()))
+    ]
     step_rows: List[str] = []
     op_point: Dict[str, dict] = {}
     op_point_lines: List[str] = []
@@ -133,15 +229,24 @@ def parse_log(path: str) -> Dict[str, object]:
                 {"name": table_name, "columns": table_columns, "rows": table_rows}
             )
             for row in table_rows:
-                measurements.append(
-                    {
-                        "name": table_name,
-                        "value": row.get("value"),
-                        "step": row.get("step"),
-                        "expression": None,
-                        "raw": row.get("raw", ""),
-                    }
+                step = row["step"]
+                row["step_directive"] = (
+                    step_directives[step - 1] if 1 <= step <= len(step_directives) else None
                 )
+                measurement = {
+                    "name": table_name,
+                    "value": row.get("value"),
+                    "step": step,
+                    "step_directive": row["step_directive"],
+                    "expression": row.get("expression"),
+                    "raw": row["raw"],
+                }
+                for column in table_columns[1:]:
+                    if column.lower() in POSITION_COLUMNS:
+                        measurement[column.lower()] = row.get(column)
+                if "value_bode" in row:
+                    measurement["value_bode"] = row["value_bode"]
+                measurements.append(measurement)
         table_name = None
         table_columns = []
         table_rows = []
@@ -190,20 +295,11 @@ def parse_log(path: str) -> Dict[str, object]:
         match = CIRCUIT_LINE.match(stripped)
         if match:
             circuit = match.group("value").strip()
-        if not in_op and table_name is None:
-            match = SETTING.match(stripped)
-            if (
-                match
-                and not WARNING_PATTERN.search(stripped)
-                and not ERROR_PATTERN.search(stripped)
-            ):
-                key = match.group("key").strip()
-                if key.lower() not in _SETTING_SKIP:
-                    settings[key] = match.group("value").strip()
-
-        if ERROR_PATTERN.search(stripped):
+        error = ERROR_PATTERN.search(stripped)
+        warning = WARNING_PATTERN.search(stripped) or FAILED_MEASUREMENT.match(stripped)
+        if error:
             errors.append(stripped)
-        elif WARNING_PATTERN.search(stripped):
+        elif warning:
             warnings.append(stripped)
 
         # Operating-point block: "V(out):<tab>2.5<tab>voltage"
@@ -230,58 +326,50 @@ def parse_log(path: str) -> Dict[str, object]:
             continue
 
         if table_name is not None:
-            row = STEP_ROW.match(stripped)
+            row = STEP_ROW.match(line.lstrip())
             if row:
-                tokens = row.group("rest").split()
-                values = [_to_float(token) for token in tokens]
-                record: Dict[str, object] = {
-                    "step": int(row.group("step")),
-                    "raw": stripped,
-                }
-                if table_columns:
-                    # Skip the leading "step" label when zipping columns.
-                    names = [c for c in table_columns if c.lower() != "step"]
-                    for name, value in zip(names, values):
-                        record[name] = value
-                    # The column named after the measure holds its result.
-                    if table_name in record:
-                        record["value"] = record[table_name]
-                if "value" not in record:
-                    record["value"] = values[-1] if values else None
-                table_rows.append(record)
+                table_rows.append(_table_row(row, table_columns, table_name))
                 step_rows.append(stripped)
                 continue
             if not table_columns and stripped.lower().startswith("step"):
-                table_columns = stripped.split()
+                if "\t" in stripped:
+                    table_columns = [column.strip() for column in stripped.split("\t")]
+                else:
+                    table_columns = stripped.split()
                 continue
 
-        directive = STEP_DIRECTIVE.match(stripped)
-        if directive:
-            step_directives.append(directive.group("body").strip())
-            continue
-
-        expr = MEASURE_EXPR.match(stripped)
+        expr = MEASURE_EXPR.match(stripped) or MEASURE_SPAN.match(stripped)
+        crossing = MEASURE_WHEN.match(stripped)
+        if crossing:
+            lhs = crossing["expr"].partition("=")[0].strip().lower()
+            if lhs not in ("trig", "targ"):
+                expr = crossing
         if expr and not indented:
             flush_pending()
+            fields = expr.groupdict()
+            value, bode = _measurement_value(fields.get("value") or fields["at"])
+            expression = (fields.get("expr") or "").strip()
             measurements.append(
                 {
                     "name": expr.group("name"),
-                    "value": _to_float(expr.group("value")),
-                    "expression": expr.group("expr").strip() or None,
-                    "from": _to_float(expr.group("from")),
-                    "to": _to_float(expr.group("to")),
-                    "at": _to_float(expr.group("at")),
+                    "value": value,
+                    "expression": expression or None,
+                    "from": _to_float(fields.get("from")),
+                    "to": _to_float(fields.get("to")),
+                    "at": _to_float(fields.get("at")),
                     "step": None,
                     "parts": None,
                     "raw": stripped,
                 }
             )
+            if bode is not None:
+                measurements[-1]["value_bode"] = bode
             pending_measure = expr.group("name")
             pending_parts = {}
             # "tr: trig=1.5 at 1e-05" carries a part, not a final value.
-            key = expr.group("expr").strip().lower()
+            key = expression.lower()
             if key in ("trig", "targ"):
-                pending_parts[key] = _to_float(expr.group("value"))
+                pending_parts[key] = value
                 measurements[-1]["value"] = None
             continue
 
@@ -298,6 +386,14 @@ def parse_log(path: str) -> Dict[str, object]:
                 else:
                     pending_parts[key] = value
                 continue
+
+        # Classify settings after expression and duration results: those also
+        # look like "name: value" or "name=value" settings. A plain numeric
+        # "key: value" may itself be a run setting, e.g. "temp: 27".
+        if table_name is None and not warning and not error:
+            match = SETTING.match(stripped)
+            if match and match["key"].strip().lower() not in _SETTING_SKIP:
+                settings[match["key"].strip()] = match["value"].strip()
 
         plain = MEASURE_PLAIN.match(stripped)
         if plain and not indented:

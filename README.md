@@ -42,6 +42,8 @@ edits are semantic rather than positional.
   [SPICE dialect](reference/spice-dialect.md) ·
   [authoring a new .asc](reference/authoring-asc.md) ·
   [CLI](reference/cli-automation.md) ·
+  [stepped RC filter and offline checks](reference/stepped-rc.md) ·
+  [Wien bridge probes and measurements](reference/wien-bridge-check.md) ·
   [simulating without LTspice (ngspice)](reference/ngspice-fallback.md)
 - Test harnesses:
   [mutation_gate.py](scripts/mutation_gate.py) ·
@@ -50,6 +52,7 @@ edits are semantic rather than positional.
   [raw_selftest.py](scripts/raw_selftest.py) ·
   [log_selftest.py](scripts/log_selftest.py) ·
   [netlist_selftest.py](scripts/netlist_selftest.py) ·
+  [run_selftest.py](scripts/run_selftest.py) ·
   [ngspice_selftest.py](scripts/ngspice_selftest.py) ·
   [validate_raw_log.py](scripts/validate_raw_log.py)
 
@@ -102,6 +105,8 @@ python scripts/ltspice_asc.py netlist path/to/circuit.asc --force-fallback
 # run it
 python scripts/ltspice_run.py probe
 python scripts/ltspice_run.py run path/to/circuit.asc --timeout 300
+# On macOS 17.2.4, click Run in the schematic editor to generate circuit.net, then:
+python scripts/ltspice_run.py run path/to/circuit.net
 
 # read results
 python scripts/ltspice_log.py path/to/circuit.log
@@ -111,7 +116,7 @@ python scripts/ltspice_raw.py csv path/to/circuit.raw --output waves.csv
 
 ## Validation
 
-`.asc` and `.asy` handling is verified against a local corpus of **4,013 real
+`.asc` and `.asy` handling is verified against a local corpus of **4,012 real
 LTspice files**:
 
 ```bash
@@ -123,10 +128,10 @@ Results on that corpus:
 
 | Check | Result |
 |---|---|
-| `.asc` byte-identical round-trip | 4000 / 4000 |
+| `.asc` byte-identical round-trip | 3999 / 3999 |
 | `.asy` byte-identical round-trip | 13 / 13 |
-| Semantic count assertion | 4000 / 4000 |
-| Mutation gate (edit touches exactly one line and reads back) | 3998 / 3998 |
+| Semantic count assertion | 3999 / 3999 |
+| Mutation gate (edit touches exactly one line and reads back) | 3997 / 3997 eligible schematics |
 
 The mutation gate exists because a byte-identical round-trip is on its own a
 **gameable** check — an implementation that stores raw lines and echoes them back
@@ -141,11 +146,12 @@ did nothing.
 corpus — they run straight from a fresh clone:
 
 ```bash
-python scripts/raw_selftest.py      # 154 checks
-python scripts/log_selftest.py      #  42 checks
-python scripts/netlist_selftest.py  #  13 checks
-python scripts/build_selftest.py    #  26 checks — builds a schematic from scratch
-python scripts/ngspice_selftest.py  #  19 checks — .asc → ngspice deck; simulates the Wien example if ngspice is installed
+python scripts/raw_selftest.py
+python scripts/log_selftest.py
+python scripts/netlist_selftest.py
+python scripts/run_selftest.py
+python scripts/build_selftest.py
+python scripts/ngspice_selftest.py  # also simulates the Wien example when ngspice is installed
 python scripts/mutation_gate.py examples/skill_samples
 ```
 
@@ -179,24 +185,22 @@ non-zero whenever a transient run delays data collection. A real run of
 numbers, silently wrong. The spec the fixtures were built from described the
 field as "informational". One real file exposed it immediately.
 
-That is the argument for shipping real bytes as fixtures rather than only
-synthetic ones, and for treating "our tests pass" as weaker evidence than
-"it agrees with the tool".
+In the stepped RC run, LTspice writes the measurement and its frequency in
+separate columns. The old log reader silently reported 1,000 as both gain and
+phase. The offline tests now compare each result with its RAW samples and the
+analytical transfer function. The saved native netlist also catches a rotated
+resistor or capacitor attached to the wrong node. [Reproduce the checks](reference/stepped-rc.md)
 
 ## Known gaps
 
-1. **`.raw`/`.log` are validated against one real run, not all analysis types.**
-   A real transient run (`real_transient_offset.raw`/`.log`) covers the binary
-   layout, the UTF-16LE no-BOM header, the `Offset` shift, warning classification
-   and the settings block. Still checked only against spec-derived fixtures:
-   **AC/complex data, `fastaccess`, `.step` segmentation, the ASCII `Values:`
-   payload, and `.measure` parsing** — the real log contains no `.meas`
-   statements. To close those, run an AC sweep and a `.step` run locally and
-   check each pair:
-
-   ```bash
-   python scripts/validate_raw_log.py path/to/circuit.raw path/to/circuit.log
-   ```
+1. **Real waveform and log coverage is analysis-specific.** The bundled captures
+   cover delayed transient data, two complex AC sweeps, and measurements from
+   the RC filter and Wien oscillator. The Mac runner also reproduced the binary
+   sweep using ASCII output. See the [RAW coverage](reference/raw-format.md)
+   and [log coverage](reference/log-format.md) for the formats exercised by
+   offline tests. For arbitrary user-supplied pairs, `validate_raw_log.py`
+   checks structure and solver errors. A numerical comparison needs the matching
+   trace, step, expression and coordinate.
 2. **Built-in pin offsets for stock parts are a fallback.** `PRIMITIVE_PIN_OFFSETS`
    in `scripts/ltspice_asc.py` (`res`, `ind`, `cap`, `diode`, `voltage`, `current`,
    `npn`, `pnp`, `sw`, `opamp2`) was checked against the LTspice 17.2.4 `lib/sym`

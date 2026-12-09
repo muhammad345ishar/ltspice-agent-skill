@@ -150,16 +150,17 @@ Use `magnitude_phase(value)` → `(magnitude, dB, degrees)`. `export_csv()` emit
 
 ## Stepped runs
 
-With `.step`, runs are concatenated and `No. Points` is the total. There is no
-per-step marker in the payload; boundaries are found where the x-axis
-**decreases** (each run restarts at its own t=0).
+With `.step`, runs are concatenated and `No. Points` is the total. In the
+stepped AC fixture, each sweep restarts at 10 Hz after reaching 100 kHz.
+`parse_raw()` uses this decrease in the x-axis to locate the boundary.
 
 `parse_raw()` returns `steps` as a list of `[start, end)` index ranges and
 `step_count`. Compare runs by slicing with these; treating the file as one
 continuous sweep produces a sawtooth that looks like an oscillation artifact.
 
-Match step indices to parameter values using the `.step` echo lines in the
-matching `.log`.
+Match each range to the `.step` echo in the companion log. For example,
+the second range of this RAW corresponds to log step 2, whose `step_directive`
+is `cap_value=2e-08`.
 
 ## ASCII `Values:` payload
 
@@ -183,21 +184,28 @@ consecutive x-axis values into one bogus "row". Complex samples are written
 
 ## Validation status
 
-`scripts/raw_selftest.py` runs 154 assertions.
+`scripts/raw_selftest.py` checks both real LTspice output and spec-derived
+fixtures.
 
-**Against real LTspice 17.2.4 output** (`real_transient_offset.raw`, a trimmed
-real transient run): UTF-16LE no-BOM header decoding, the `Flags: real forward`
-token set, the tab-separated `Variables:` block including the `device_current`
-type, payload-length layout inference selecting `float64_x_float32_vars`
-(12 × (8 + 4×28) = 1440 bytes), exact float32 recovery of a 15 V rail, and the
-`Offset` shift.
+The trimmed `real_transient_offset.raw` from LTspice 17.2.4 verifies the
+UTF-16LE header without a BOM, the mixed-width real layout, the exact recovery
+of a 15 V rail, and the `Offset` shift.
 
-**Against spec-derived fixtures only:** complex/AC magnitude and phase,
-`fastaccess` transposition, all-float64 and all-float32 layouts, the ASCII
-`Values:` payload, `.step` segmentation, truncation rejection and CSV export.
-These prove the reader is self-consistent with this document, not that the
-document is right for those cases. An AC run and a `.step` run would close the
-gap; pair them with `scripts/validate_raw_log.py` when a matching `.log` exists.
+The full [stepped RC capture](../examples/skill_samples/rc_ac_step/rc_ac_step.raw)
+from the macOS LTspice 17.2.4 GUI has 802 complex samples split into ranges
+`[0, 401)` and `[401, 802)`. The self-test compares all 802 complex
+`V(vout)/V(vin)` values with `1/(1+j2πfRC)`. It compares the gain and phase at
+1 kHz with the matching log rows. Linear interpolation of the sampled
+magnitudes at `1/√2` gives 1591.5814 Hz and 795.7826 Hz, which round to
+the two logged cutoff frequencies. The `Title` field replaces the source's
+absolute path with `rc_ac_step.asc`. All other header bytes and all 76,992
+payload bytes are original.
+
+The offline tests use spec-derived fixtures for FastAccess, all-float64 and
+all-float32 layouts, ASCII `Values:`, truncation rejection, and CSV export.
+A separate native 17.2.4 batch run with `--ascii` reproduced all 802 complex
+samples from the binary stepped RC run within floating-point precision.
+The [CLI reference](cli-automation.md) gives the commands.
 
 The `Offset` bug is the cautionary tale here: it survived 137 passing
 spec-derived assertions and was caught within minutes of seeing one real file,

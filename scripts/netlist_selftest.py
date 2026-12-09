@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Ground-truth tests for geometric netlist extraction.
 
-Unlike the .raw/.log self-tests, these assertions are real ground truth: the
-symbol (examples/skill_samples/my_resistor.asy) is hand-written and shipped, so
-its pin coordinates are known exactly and the correct netlist can be derived by
-hand rather than assumed.
+The shipped resistor symbol has known pin coordinates, and the RC cases use
+a netlist generated independently by LTspice. These fixtures run offline
+without LTspice or its symbol library.
 
 Covers the four things that make geometric netlisting go wrong silently:
 wire-endpoint union, FLAG label merging (including ground), the rotation
@@ -23,6 +22,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ltspice_asc  # noqa: E402
+from ltspice_common import read_ltspice_text  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLES = os.path.join(os.path.dirname(HERE), "examples", "skill_samples")
@@ -36,6 +36,17 @@ def check(label: str, condition: bool, detail: str = "") -> None:
     CHECKS += 1
     if not condition:
         FAILURES.append(f"{label}: {detail}")
+
+
+def rc_terminal_nodes(netlist: str) -> list[tuple[str, str, str]]:
+    """Compare two-terminal device pins independently of row order and case."""
+    terminals = []
+    for line in netlist.splitlines():
+        fields = line.lower().split(maxsplit=3)
+        if len(fields) == 4 and fields[0][0] in "rcv":
+            instance, first_pin, second_pin, _ = fields
+            terminals.append((instance, first_pin, second_pin))
+    return sorted(terminals)
 
 
 def run() -> None:
@@ -118,6 +129,27 @@ def run() -> None:
     c, b, e = (tf(x, y, "M180") for x, y in [(64, 0), (0, 48), (64, 96)])
     check("rot/pnp_M180", (c, b, e) == ((64, 0), (0, -48), (64, -96)), str((c, b, e)))
     check("rot/pnp_M180_emitter_on_top", e[1] < c[1], str((c, e)))
+
+    # Both RC examples have the same pin order and named nets in the native
+    # LTspice 17.2.4 netlists. The preserved AC netlist is the offline oracle.
+    ac_directory = os.path.join(SAMPLES, "rc_ac_step")
+    native = read_ltspice_text(os.path.join(ac_directory, "rc_ac_step.net"))
+    native_nodes = rc_terminal_nodes("\n".join(native.lines))
+    expected_nodes = [("c1", "vout", "0"), ("r1", "vin", "vout"), ("v1", "vin", "0")]
+    check("rc/native_terminal_nodes", native_nodes == expected_nodes, repr(native_nodes))
+
+    for label, schematic in [
+        ("rc/transient", os.path.join(SAMPLES, "rc_lowpass.asc")),
+        ("rc/ac_step", os.path.join(ac_directory, "rc_ac_step.asc")),
+    ]:
+        result = ltspice_asc.build_netlist(schematic, force_fallback=True)
+        terminal_nodes = rc_terminal_nodes(result["netlist"])
+        check(f"{label}/terminal_nodes", terminal_nodes == native_nodes, repr(terminal_nodes))
+        check(f"{label}/unresolved", result["unresolved"] == [], str(result["unresolved"]))
+        unexpected_warnings = [
+            warning for warning in result["warnings"] if "built-in primitive table" not in warning
+        ]
+        check(f"{label}/warnings", unexpected_warnings == [], str(unexpected_warnings))
 
     # 3. An unknown symbol must be reported as unresolved.
     #    Written to a temp dir, not the samples dir, so a failed run cannot

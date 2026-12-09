@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -60,8 +61,8 @@ def roundtrip(paths: List[str], parse, write, tmp: str) -> Dict[str, object]:
     ok = mismatch = exc = 0
     examples: List[str] = []
     for path in paths:
-        original = Path(path).read_bytes()
         try:
+            original = Path(path).read_bytes()
             doc = parse(path)
             write(doc, tmp)
             if Path(tmp).read_bytes() == original:
@@ -77,7 +78,7 @@ def roundtrip(paths: List[str], parse, write, tmp: str) -> Dict[str, object]:
     return {"ok": ok, "mismatch": mismatch, "exceptions": exc, "examples": examples}
 
 
-def semantic(paths: List[str], tmp: str) -> Dict[str, object]:
+def semantic(paths: List[str]) -> Dict[str, object]:
     ok = bad = 0
     examples: List[str] = []
     for path in paths:
@@ -93,7 +94,7 @@ def semantic(paths: List[str], tmp: str) -> Dict[str, object]:
 
 
 def mutate(paths: List[str], tmp: str) -> Dict[str, object]:
-    checked = skipped = ok = 0
+    skipped = ok = exceptions = 0
     wrong_count = 0
     not_readback = 0
     meta_broken = 0
@@ -120,7 +121,6 @@ def mutate(paths: List[str], tmp: str) -> Dict[str, object]:
             reread = ltspice_asc.parse_asc(tmp)
             after_lines = list(reread.buffer.lines)
 
-            checked += 1
             failed = False
 
             if len(before_lines) != len(after_lines):
@@ -166,13 +166,14 @@ def mutate(paths: List[str], tmp: str) -> Dict[str, object]:
             if not failed:
                 ok += 1
         except Exception as error:  # noqa: BLE001
-            checked += 1
+            exceptions += 1
             if len(examples) < 5:
                 examples.append(f"{type(error).__name__} {path}: {error}")
     return {
-        "checked": checked,
+        "checked": len(paths) - skipped,
         "skipped": skipped,
         "ok": ok,
+        "exceptions": exceptions,
         "wrong_line_count": wrong_count,
         "not_readback": not_readback,
         "metadata_broken": meta_broken,
@@ -180,46 +181,64 @@ def mutate(paths: List[str], tmp: str) -> Dict[str, object]:
     }
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("corpus", help="directory to walk for .asc/.asy files")
-    parser.add_argument("--tmp", default="/tmp/_mutation_gate_out")
-    args = parser.parse_args()
-
-    asc, asy = collect(args.corpus)
+def run_gate(asc: List[str], asy: List[str], tmp: str) -> int:
     print(f"corpus: {len(asc)} .asc, {len(asy)} .asy")
 
     print("\n[1] .asc byte-identical round-trip")
-    result = roundtrip(asc, ltspice_asc.parse_asc, ltspice_asc.write_asc, args.tmp)
+    result = roundtrip(asc, ltspice_asc.parse_asc, ltspice_asc.write_asc, tmp)
+    failed = result["ok"] != len(asc)
     print(f"    ok={result['ok']} mismatch={result['mismatch']} exceptions={result['exceptions']}")
     for line in result["examples"]:
         print("      ", line)
 
     print("\n[2] .asy byte-identical round-trip")
-    result = roundtrip(asy, ltspice_asy.parse_asy, ltspice_asy.write_asy, args.tmp)
+    result = roundtrip(asy, ltspice_asy.parse_asy, ltspice_asy.write_asy, tmp)
+    failed = failed or result["ok"] != len(asy)
     print(f"    ok={result['ok']} mismatch={result['mismatch']} exceptions={result['exceptions']}")
     for line in result["examples"]:
         print("      ", line)
 
     print("\n[3] semantic count assertion (reader understood the file)")
-    result = semantic(asc, args.tmp)
+    result = semantic(asc)
+    failed = failed or result["bad"] != 0
     print(f"    ok={result['ok']} failed={result['bad']}")
     for line in result["examples"]:
         print("      ", line)
 
     print("\n[4] mutation gate (edit changes exactly one line and reads back)")
-    result = mutate(asc, args.tmp)
+    result = mutate(asc, tmp)
     print(
         f"    checked={result['checked']} passed={result['ok']} "
         f"skipped_no_value={result['skipped']}"
     )
     print(
         f"    wrong_line_count={result['wrong_line_count']} "
-        f"not_readback={result['not_readback']} metadata_broken={result['metadata_broken']}"
+        f"not_readback={result['not_readback']} metadata_broken={result['metadata_broken']} "
+        f"exceptions={result['exceptions']}"
     )
     for line in result["examples"]:
         print("      ", line)
 
+    return int(failed or result["ok"] != result["checked"])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("corpus", help="directory to walk for .asc/.asy files")
+    parser.add_argument("--tmp", metavar="FILE", help="use this scratch output file")
+    args = parser.parse_args()
+
+    if not Path(args.corpus).is_dir():
+        parser.error(f"corpus is not a directory: {args.corpus}")
+    asc, asy = collect(args.corpus)
+    if not asc and not asy:
+        parser.error(f"corpus contains no .asc or .asy files: {args.corpus}")
+
+    if args.tmp is not None:
+        return run_gate(asc, asy, args.tmp)
+    with tempfile.TemporaryDirectory(prefix="ltspice-mutation-") as directory:
+        return run_gate(asc, asy, os.path.join(directory, "output"))
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

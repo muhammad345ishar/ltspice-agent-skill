@@ -1,0 +1,12 @@
+* rc_ac_step.asc
+V1 Vin 0 AC 1
+R1 Vin Vout 10k
+C1 Vout 0 {cap_value}
+* RC low-pass frequency response
+.ac dec 100 10 100k
+.step param cap_value list 10n 20n
+.meas AC cutoff WHEN mag(V(Vout)/V(Vin))=1/sqrt(2) FALL=1
+.meas AC gain FIND mag(V(Vout)/V(Vin)) AT 1k
+.meas AC phase FIND ph(V(Vout)/V(Vin)) AT 1k
+.backanno
+.end

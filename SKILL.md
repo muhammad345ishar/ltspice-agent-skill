@@ -1,6 +1,6 @@
 ---
 name: ltspice
-description: "Work with LTspice circuit files — read, edit, create, and simulate. Use when a .asc schematic, .asy symbol, .raw waveform, .log, .net or .plt file is involved, or when asked what a circuit does, to build or create a new schematic from scratch, to list or change component values, to add or modify SPICE directives (.tran, .ac, .step, .meas), to extract a netlist, to run a simulation headless, or to interpret simulation results and measurements. LTspice only — not KiCad, Altium, Eagle or Multisim."
+description: "Read, create, edit and verify LTspice schematics and symbols, inspect netlists, run simulations and interpret waveforms or measurements. Use for LTspice .asc, .asy, .net, .cir, .raw, .log or .plt files, including offline wiring checks and interpretation of saved runs with Python."
 ---
 
 Hard warning first: never read `.asc` or `.asy` with a plain `open()` text decode guess. Use [scripts/ltspice_asc.py](scripts/ltspice_asc.py) and [scripts/ltspice_asy.py](scripts/ltspice_asy.py), or manually apply this decode order: BOM, UTF-16LE no-BOM heuristic (`b[1]==0 and b[3]==0`), strict UTF-8, then cp1252. Never use replacement decoding because it corrupts component values containing `µ`.
@@ -14,19 +14,17 @@ Routing tree:
 - Format details: [reference/asc-format.md](reference/asc-format.md)
 - Value/prefix rules before quoting or writing numbers: [reference/spice-dialect.md](reference/spice-dialect.md)
 - For edits, use `set-value`, `add-directive`, `remove-directive`, or `add-comment`. Set `--x`, `--y`, and `--size` to position and size new text.
-- For netlisting, prefer LTspice `-netlist`; if unavailable or timed out, use geometric fallback and report unresolved pins/connections explicitly.
+- To establish connectivity, use a native netlist generated from the current schematic when available. On macOS 17.2.4, opening the schematic and clicking **Run** writes the netlist beside it. Offline, use the geometric fallback and inspect its warnings.
 - The fallback's built-in pin offsets for stock parts (`res`, `cap`, `voltage`, `npn`, `pnp`, `sw`, `opamp2`, …) were checked against the LTspice 17.2.4 `lib/sym`, but your library may differ. Pass `--symbol-dir <LTspice lib/sym>` to resolve them from the real files. Always read the `warnings` list before quoting connectivity: a `GEOMETRY FAILURE` warning means every pin landed on its own node and the netlist describes a disconnected circuit — report that, do not describe it as the circuit.
 
 2) User wants to create a new schematic (`.asc`) from scratch
 - Primary script: [scripts/ltspice_asc.py](scripts/ltspice_asc.py) builder commands — `new`, `add-symbol`, `add-wire`, `add-flag`, `add-directive`, `add-comment`. Each append re-parses the schematic.
 - Read [reference/authoring-asc.md](reference/authoring-asc.md) first: the record grammar, the 16-unit grid, the y-down coordinate/rotation system, and how a component pin only connects when a wire endpoint or flag lands exactly on its absolute pin coordinate.
 - Value/prefix rules before writing numbers: [reference/spice-dialect.md](reference/spice-dialect.md).
-- Connectivity honesty: a schematic built from scratch is not proven wired until you verify — pass `--symbol-dir <LTspice lib/sym>` to `netlist --force-fallback`, or open it in LTspice. Report it as built and structurally checked but not simulated unless you actually verified the nodes.
-- **A checker that shares the builder's assumptions proves nothing.** A connectivity check only counts if its pin data comes from somewhere other than the code that placed the parts: real `.asy` files, LTspice itself, or a screenshot. A wire-tracer that reuses the builder's pin offsets or rotation math will report "nothing floating" on a file where every part floats.
-- **When LTspice isn't available, ask the user for a screenshot** of the schematic opened in LTspice before calling it wired. Open squares on pins mean floating pins. Don't describe the circuit as connected until that screenshot (or an LTspice netlist) confirms it.
-- **When LTspice isn't available, you can still simulate:** see route 8. ngspice results prove the circuit's *behaviour*, not the `.asc`'s *wiring*, so still ask for the screenshot.
+- Check which node each component terminal belongs to. Use LTspice's current netlist as an independent reference. Offline, pass real `.asy` files to `netlist --force-fallback --symbol-dir` when available. With stock pin data, run the [offline connectivity tests](scripts/netlist_selftest.py) and report any uncertain symbol or junction in the user's design.
+- Inspect the open schematic for gaps at pins, crowded labels and crossings. Use terminal order and node names in the netlist for electrical checks. Report which checks you performed and identify the simulator when reporting waveforms. The [stepped RC example](reference/stepped-rc.md) walks through both native and offline verification.
 - **Vendor parts not in stock LTspice** (LF353, TL072, …): save the `.SUBCKT` as a `.lib` next to the `.asc`, place `Opamps\opamp2` with `--value <subckt name>`, and add `.include <file>.lib`. Ship the `.lib` with the `.asc`. Details: [reference/ngspice-fallback.md](reference/ngspice-fallback.md).
-- **Oscillators need a kick** or they sit at 0 V forever: `.ic V(<loop node>)=10m` plus `uic` on the `.tran`.
+- For an oscillator that sits at an equilibrium, check supply polarity, feedback and startup conditions. The [Wien bridge worked example](reference/wien-bridge-check.md) explains its 10 mV seed, the two feedback probes and its measured startup. Choose initial conditions to suit the circuit.
 - **Tunable values:** put `{Rf}` on the part and `.param Rf=16.5k` in a directive, so sweeping means editing one line.
 - Layout rules (readable schematics, not just valid ones):
   - Space parallel branches at least 320 units apart; a resistor plus its two labels needs about 150 units.
@@ -47,7 +45,7 @@ Routing tree:
 - The header's `Offset` field must be **added** to every x value; it is non-zero whenever a transient run delays data collection (`.tran 0 10.02 10` stores times 0..0.02 with `Offset: 10`). `ltspice_raw.py` applies it and reports `x_offset`. If you read the payload by hand instead, times will be wrong by exactly that offset and will still look plausible.
 - AC (`Flags: complex`) samples are `[real, imaginary]` pairs. Use `magnitude_phase()` for magnitude/dB/degrees; never report the real part alone as "the value".
 - `.step` runs are concatenated in one file. Use the `steps` index ranges to separate them before comparing runs.
-- Cross-check measurements with [scripts/ltspice_log.py](scripts/ltspice_log.py) when a `.log` is available, via [scripts/validate_raw_log.py](scripts/validate_raw_log.py).
+- Match each sweep to the matching log's parameter order. [validate_raw_log.py](scripts/validate_raw_log.py) checks file structure and solver errors. For a numerical check, compare the same trace, step, coordinate and units. See the [worked RC comparison](reference/stepped-rc.md).
 
 5) User has a log (`.log`) or asks for `.measure`/solver results
 - Primary script: [scripts/ltspice_log.py](scripts/ltspice_log.py)
@@ -55,6 +53,7 @@ Routing tree:
 - Always check the `errors` list before quoting numbers. A convergence failure invalidates the results that precede it.
 - Warnings are not errors: a run with floating-node warnings can still be valid. Do not escalate, but do surface `Less than two connections to node` warnings, which usually indicate a real wiring mistake.
 - `settings` carries `temp` and `method`; mention them if the user compares runs.
+- In AC `.meas` results, the trailing `at` field is the frequency. LTspice may display even a signed real result as a dB/angle pair. Follow the [log format](reference/log-format.md) before assigning units to a gain or phase.
 
 6) User asks to run simulation or emit authoritative netlist
 - Primary script: [scripts/ltspice_run.py](scripts/ltspice_run.py)
@@ -63,7 +62,7 @@ Routing tree:
 
 7) User has a netlist (`.net`, `.cir`) or plot settings (`.plt`)
 - These are plain text with the same encoding traps as `.asc`. Decode with `read_ltspice_text()` from [scripts/ltspice_common.py](scripts/ltspice_common.py), then read directly. There is no dedicated parser and none is needed.
-- A `.net` is the authoritative connectivity when present; prefer it over any geometric netlist inferred from a schematic.
+- A native `.net` gives the terminal order and connections for the schematic revision that produced it. Generate a fresh copy after changing wires, labels, symbols or directives.
 - `.plt` holds plot pane/trace settings only. It contains no circuit or simulation data, so do not infer results from it.
 
 8) No LTspice binary, but the user wants simulated numbers
@@ -79,9 +78,9 @@ Default schematic summary output:
 
 Honest-failure rule:
 - If symbol library data is missing and a pin/net cannot be resolved, state that it is unresolved.
-- If the LTspice binary is missing, state that simulation or authoritative netlist generation cannot run.
+- With Python alone, interpret supplied native captures or trace supported geometry. Label analytical predictions, archived measurements and new simulation results according to their source. For a compatible new circuit, route 8 covers ngspice.
 - Never silently omit unresolved connections from a netlist-like answer.
-- `.raw` and `.log` reading is verified against one real LTspice 17.2.4 transient run plus spec-derived fixtures. AC/complex, `fastaccess`, `.step` segmentation and `.measure` parsing have **not** been checked against real output — say so if an answer depends on them. `.asc`/`.asy` handling is verified on a 4,013-file corpus.
+- Native LTspice 17.2.4 fixtures cover transient time offset, a two-step complex AC sweep, and AC and transient measurements. FastAccess and other layouts listed in [RAW format](reference/raw-format.md) use synthetic fixtures. These examples can be checked with Python alone.
 
 Write-safety rule:
 - Apply targeted semantic edits only.

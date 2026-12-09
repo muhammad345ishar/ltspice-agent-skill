@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test for the .raw reader using synthetic fixtures.
-
-IMPORTANT -- what this does and does not prove: these fixtures are built from
-the documented .raw layout, so passing shows the reader is self-consistent
-with the spec. It is NOT ground truth from LTspice. A file produced by a real
-LTspice run is still required to confirm the spec itself. Until then, treat
-.raw results as spec-validated, not hardware-validated.
+"""Self-test for the .raw reader using synthetic and real LTspice fixtures.
 
 Every sample is compared, not just the first row -- an earlier version of this
 check only looked at row 0, where a transient's t=0 hides sign-bit bugs.
@@ -15,6 +9,7 @@ Usage:
 """
 from __future__ import annotations
 
+import math
 import os
 import struct
 import sys
@@ -23,6 +18,7 @@ from typing import List, Optional, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import ltspice_log  # noqa: E402
 import ltspice_raw  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -274,16 +270,15 @@ def run() -> None:
     check("csv/rows", len(csv_lines) == 3, str(len(csv_lines)))
 
     real_file_checks()
+    real_ac_checks()
 
     print(f"raw self-test: {CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     for failure in FAILURES:
         print("  FAIL", failure)
     print(
-        "\nNOTE: most fixtures above are spec-derived. The real_file/* checks run "
-        "against real LTspice 17.2.4 output (examples/skill_samples/"
-        "real_transient_offset.raw), which validates the binary layout, the UTF-16LE "
-        "no-BOM header and the Offset: shift. Still unvalidated against real output: "
-        "AC/complex, fastaccess, all-float64, ASCII Values:, and .step."
+        "\nReal LTspice 17.2.4 fixtures cover mixed-width transient records, "
+        "UTF-16LE headers, the Offset: shift, and stepped AC magnitude and phase. "
+        "The offline FastAccess, all-float64, and ASCII Values: tests use synthetic fixtures."
     )
     if FAILURES:
         sys.exit(1)
@@ -357,6 +352,84 @@ def real_file_checks() -> None:
     )
     # Single unstepped run.
     check("real_file/single_step", data["steps"] == [[0, 12]], str(data["steps"]))
+
+
+def real_ac_checks() -> None:
+    """Compare both sweeps with the RC transfer function and LTspice's own log."""
+    base = os.path.join(SAMPLES, "rc_ac_step", "rc_ac_step")
+    if not all(os.path.isfile(base + ext) for ext in (".raw", ".log")):
+        check("real_ac/present", False, f"missing RAW or LOG for {base}")
+        return
+
+    data = ltspice_raw.parse_raw(base + ".raw")
+    log = ltspice_log.parse_log(base + ".log")
+    results = {(entry["name"], entry["step"]): entry for entry in log["measurements"]}
+    expected = {(name, step) for step in (1, 2) for name in ("gain", "phase", "cutoff")}
+    check("real_ac/log_results", set(results) == expected and not log["errors"], str(list(results)))
+    if set(results) != expected:
+        return
+    check("real_ac/layout", data["binary_layout"] == "complex128", str(data["binary_layout"]))
+    flags = data["metadata"]["Flags"].split()
+    check(
+        "real_ac/analysis", data["metadata"]["Plotname"] == "AC Analysis"
+        and data["complex"] and "stepped" in flags, str(flags),
+    )
+    check("real_ac/points", data["points_parsed"] == 802, str(data["points_parsed"]))
+    check("real_ac/steps", data["steps"] == [[0, 401], [401, 802]], str(data["steps"]))
+    if data["steps"] != [[0, 401], [401, 802]]:
+        return
+
+    names = [variable["name"].lower() for variable in data["variables"]]
+    vin = names.index("v(vin)")
+    vout = names.index("v(vout)")
+    frequencies = data["x_values"]
+    for step, ((start, end), capacitance) in enumerate(zip(data["steps"], (10e-9, 20e-9)), 1):
+        swept = frequencies[start:end]
+        check(
+            f"real_ac/step{step}/sweep",
+            swept[0] == 10 and swept[-1] == 100000 and all(a < b for a, b in zip(swept, swept[1:])),
+            str((swept[0], swept[-1])),
+        )
+        responses = [complex(*row[vout]) / complex(*row[vin]) for row in data["values"][start:end]]
+        rc = 10_000 * capacitance
+        max_error = max(abs(h - 1 / (1 + 2j * math.pi * f * rc)) for f, h in zip(swept, responses))
+        check(f"real_ac/step{step}/all_phasors", max_error < 1e-10, str(max_error))
+
+        index = min(range(len(swept)), key=lambda point: abs(swept[point] - 1000))
+        check(f"real_ac/step{step}/1k", close(swept[index], 1000, 1e-12), str(swept[index]))
+        response = responses[index]
+        gain, db, phase = ltspice_raw.magnitude_phase([response.real, response.imag])
+        omega_rc = 2 * math.pi * 1000 * rc
+        expected_gain = 1 / math.sqrt(1 + omega_rc**2)
+        check(f"real_ac/step{step}/gain", close(gain, expected_gain, 1e-10), str(gain))
+        check(f"real_ac/step{step}/db", close(db, 20 * math.log10(expected_gain), 1e-10), str(db))
+        check(f"real_ac/step{step}/phase", close(phase, -math.degrees(math.atan(omega_rc)), 1e-10), str(phase))
+
+        for name, measured, tolerance in (("gain", gain, 1e-6), ("phase", phase, 5e-4)):
+            row = results[name, step]
+            check(
+                f"real_ac/step{step}/log_{name}",
+                row.get("step_directive") == f"cap_value={capacitance:g}"
+                and row.get("at") is not None and close(row["at"], swept[index], 1e-12)
+                and row["value"] is not None and abs(row["value"] - measured) <= tolerance, str(row),
+            )
+
+        # LTspice's WHEN mag(...) result uses linear interpolation of linear
+        # magnitude between the samples straddling the half-power threshold.
+        threshold = 1 / math.sqrt(2)
+        magnitudes = [abs(h) for h in responses]
+        falling = [i for i in range(1, len(swept)) if magnitudes[i - 1] > threshold >= magnitudes[i]]
+        check(f"real_ac/step{step}/one_crossing", len(falling) == 1, str(falling))
+        if len(falling) == 1:
+            i = falling[0]
+            left, right = magnitudes[i - 1], magnitudes[i]
+            fraction = (threshold - left) / (right - left)
+            frequency = swept[i - 1] + fraction * (swept[i] - swept[i - 1])
+            logged = results["cutoff", step]["value"]
+            check(
+                f"real_ac/step{step}/log_cutoff",
+                logged is not None and abs(logged - frequency) <= 0.005, str((logged, frequency)),
+            )
 
 
 if __name__ == "__main__":
